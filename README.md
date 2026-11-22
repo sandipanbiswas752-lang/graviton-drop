@@ -1,6 +1,6 @@
 # Graviton Drop
 
-**A ~1.46 MB, 100% offline LAN file-sharing and browser PC-Link utility for Android.**
+**A ~1.48 MB, 100% offline LAN file-sharing and browser PC-Link utility for Android.**
 
 Built with 100% Kotlin, Jetpack Compose (Material 3), and an embedded NanoHTTPD server. Transfer files, screenshots, code snippets, camera snaps, voice notes, and extracted APKs between **Phone ↔ Any Laptop Browser** and **Phone ↔ Phone** over Wi-Fi or Mobile Hotspot using **0 KB of mobile data**—with zero accounts, zero ads, and zero companion PC software.
 
@@ -13,7 +13,7 @@ Moving files across a desk shouldn't rely on external cloud servers or bloated b
 * **No Quick Share Handshake Stalls:** Bypasses Bluetooth/Wi-Fi Direct discovery loops, account sync bugs, and OS lock-in (works natively with Linux, macOS, Windows, and ChromeOS via any browser).
 * **Zero Credentials on Shared PCs:** Ideal for college labs, print shops, and shared workstations. Open a temporary browser tab, enter the 4-digit session PIN, pull your file, tap **STOP**, and leave no Gmail, Drive, or WhatsApp Web session behind.
 * **No Compression or RAM Bloat:** Streams original-quality media at full local LAN throughput instead of routing through WhatsApp Web.
-* **Anti-Bloat Footprint:** Replaces 50–100 MB ad-heavy sharing apps with a **~1.46 MB signed release APK**.
+* **Anti-Bloat Footprint:** Replaces 50–100 MB ad-heavy sharing apps with a **~1.48 MB signed release APK**.
 
 ---
 
@@ -72,7 +72,7 @@ Moving files across a desk shouldn't rely on external cloud servers or bloated b
 
 | Metric / Component | Specification |
 | :--- | :--- |
-| **Signed Release APK** | **~1.46 MB** (R8 minification, resource shrinking, English-only resource stripping) |
+| **Signed Release APK** | **~1.48 MB** (R8 minification, resource shrinking, English-only resource stripping) |
 | **Android SDK Support** | `minSdk 26` (Android 8.0) → `targetSdk 36` |
 | **Language & UI** | 100% Kotlin + Jetpack Compose (Material 3) |
 | **Core Dependency Groups** | **4 total:** `core-ktx`, `lifecycle`, `activity-compose` / Compose BOM, `NanoHTTPD` |
@@ -101,7 +101,7 @@ Moving files across a desk shouldn't rely on external cloud servers or bloated b
 ## Installation & Building from Source
 
 ### Download Pre-Built APK
-Grab the signed `GravitonDrop-v1.0.apk` (~1.46 MB) from the [Releases](https://github.com/sandipanbiswas752-lang/graviton-drop/releases) tab.
+Grab the signed `GravitonDrop-v1.0.apk` (~1.48 MB) from the [Releases](https://github.com/sandipanbiswas752-lang/graviton-drop/releases) tab.
 
 ### Build Locally
 ```bash
