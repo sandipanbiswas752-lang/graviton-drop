@@ -95,8 +95,7 @@ Moving files across a desk shouldn't rely on external cloud servers or bloated b
 
 | PC Link Browser Workspace | Home Dashboard | Phone-to-Phone LAN Share |
 | :---: | :---: | :---: |
-| ![PC Link Workspace](docs/screenshots/pc-link.png) | ![Home Dashboard](docs/screenshots/home.jpg) | ![Phone Share](docs/screenshots/phone-share.jpg) |
-
+| <img src="screenshots/pc_link_workspace.png" width="420" alt="PC Link Workspace" /> | <img src="screenshots/home_dashboard.jpg" width="190" alt="Home Dashboard" /> | <img src="screenshots/phone_share.jpg" width="190" alt="Phone Share" /> |
 ---
 
 ## Installation & Building from Source
@@ -106,7 +105,7 @@ Grab the signed `GravitonDrop-v1.0.apk` (~1.46 MB) from the [Releases](https://g
 
 ### Build Locally
 ```bash
-git clone [https://github.com/sandipanbiswas752-lang/graviton-drop.git](https://github.com/sandipanbiswas752-lang/graviton-drop.git)
+git clone (https://github.com/sandipanbiswas752-lang/graviton-drop.git)
 cd graviton-drop
 
 # Debug build
