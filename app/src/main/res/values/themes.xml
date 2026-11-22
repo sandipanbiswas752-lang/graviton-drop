@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.BeamLocal" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F4F2EC</item>
+        <item name="android:navigationBarColor">#F4F2EC</item>
+    </style>
+</resources>

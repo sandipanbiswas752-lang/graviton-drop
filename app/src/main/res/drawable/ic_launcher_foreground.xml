@@ -1,0 +1,36 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Tighter orbital gravity ring centered cleanly inside the adaptive safe zone -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F4F2EC"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:pathData="M76,54A22,22 0 1,1 54,32" />
+
+    <!-- Top-right orbit dot -->
+    <path
+        android:fillColor="#FF4F00"
+        android:pathData="M70,38m-3.5,0a3.5,3.5 0 1,0 7,0a3.5,3.5 0 1,0 -7,0" />
+
+    <!-- Top outgoing share arrow (Signal Orange) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF4F00"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,48 L65,48 M60,43 L65,48 L60,53" />
+
+    <!-- Bottom incoming share arrow (Warm Paper) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F4F2EC"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M65,60 L43,60 M48,55 L43,60 L48,65" />
+</vector>

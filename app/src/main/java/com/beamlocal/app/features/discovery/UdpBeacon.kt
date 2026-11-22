@@ -1,0 +1,220 @@
+package com.beamlocal.app.features.discovery
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import com.beamlocal.app.core.AppRegistry
+import com.beamlocal.app.core.PeerDevice
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
+import kotlin.concurrent.thread
+
+class UdpBeacon(private val trustStore: TrustStore) {
+    companion object {
+        const val DISCOVERY_PORT = 53317
+        const val MULTICAST_GROUP = "224.0.0.167"
+        private const val PEER_TIMEOUT_MS = 10_000L
+    }
+
+    private val _peers = MutableStateFlow<List<PeerDevice>>(emptyList())
+    val peers: StateFlow<List<PeerDevice>> = _peers.asStateFlow()
+
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
+    @Volatile
+    private var running = false
+    private var listenSocket: MulticastSocket? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var serverPort = 8080
+
+    @Synchronized
+    fun start(context: Context, httpPort: Int) {
+        if (running) {
+            triggerBurst()
+            return
+        }
+        serverPort = httpPort
+        running = true
+        _isScanning.value = true
+
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        multicastLock = wm?.createMulticastLock("GravitonDrop:Radar")?.apply {
+            setReferenceCounted(false)
+            runCatching { acquire() }
+        }
+
+        thread(name = "GravitonUdpListen", isDaemon = true) { listenLoop() }
+        thread(name = "GravitonUdpSend", isDaemon = true) { broadcastLoop() }
+    }
+
+    @Synchronized
+    fun stop() {
+        running = false
+        _isScanning.value = false
+        runCatching { listenSocket?.close() }
+        listenSocket = null
+        runCatching { if (multicastLock?.isHeld == true) multicastLock?.release() }
+        multicastLock = null
+        _peers.value = emptyList()
+    }
+
+    fun triggerBurst() {
+        if (!running) return
+        thread(name = "GravitonUdpBurst", isDaemon = true) {
+            repeat(3) {
+                if (!running) return@thread
+                sendBeaconPacket(isReply = false, directTarget = null)
+                runCatching { Thread.sleep(200L) }
+            }
+        }
+    }
+
+    fun addManualPeer(peer: PeerDevice) {
+        val trusted = trustStore.findTrusted(peer.deviceId) != null
+        val updated = peer.copy(isTrusted = trusted, isReady = true, lastSeenMs = System.currentTimeMillis())
+        _peers.value = listOf(updated) + _peers.value.filterNot { it.ip == updated.ip }
+    }
+
+    fun refreshTrustBadges() {
+        _peers.value = _peers.value.map { p ->
+            p.copy(isTrusted = trustStore.findTrusted(p.deviceId) != null)
+        }
+    }
+
+    private fun listenLoop() {
+        try {
+            val socket = MulticastSocket(null).apply {
+                reuseAddress = true
+                broadcast = true
+                soTimeout = 2000
+                bind(InetSocketAddress(DISCOVERY_PORT))
+            }
+            listenSocket = socket
+            val group = InetAddress.getByName(MULTICAST_GROUP)
+            runCatching { socket.joinGroup(group) }
+
+            val buf = ByteArray(1024)
+            while (running) {
+                try {
+                    val packet = DatagramPacket(buf, buf.size)
+                    socket.receive(packet)
+                    val senderAddr = packet.address ?: continue
+                    val raw = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                    val obj = JSONObject(raw)
+                    if (obj.optString("type") != "GDROP_BEACON") continue
+
+                    val peerId = obj.optString("id", "")
+                    if (peerId.isEmpty() || peerId == trustStore.deviceId.value) continue
+
+                    // Prefer direct IPv4 packet address; fall back to beacon IPv4 field if packet arrived via IPv6
+                    val advertisedIp = obj.optString("ip", "").trim()
+                    val ip = when {
+                        senderAddr is Inet4Address && !senderAddr.hostAddress.isNullOrBlank() -> senderAddr.hostAddress!!
+                        advertisedIp.isNotEmpty() && !advertisedIp.contains(":") -> advertisedIp
+                        else -> continue
+                    }
+
+                    val alias = obj.optString("alias", "Graviton Phone")
+                    val port = obj.optInt("port", 8080)
+                    val isReply = obj.optBoolean("isReply", false)
+                    val isReady = obj.optBoolean("ready", true)
+                    val now = System.currentTimeMillis()
+                    val isTrusted = trustStore.findTrusted(peerId) != null
+
+                    val incoming = PeerDevice(
+                        deviceId = peerId,
+                        alias = alias,
+                        ip = ip,
+                        port = port,
+                        lastSeenMs = now,
+                        isTrusted = isTrusted,
+                        isReady = isReady
+                    )
+                    val fresh = (_peers.value.filterNot { it.deviceId == peerId } + incoming)
+                        .filter { now - it.lastSeenMs <= PEER_TIMEOUT_MS }
+                        .sortedWith(compareByDescending<PeerDevice> { it.isReady }.thenBy { it.alias.lowercase() })
+                    _peers.value = fresh
+
+                    // Direct unicast reply ensures Xiaomi/MIUI phones see us even if multicast RX is filtered
+                    if (!isReply) {
+                        sendBeaconPacket(isReply = true, directTarget = senderAddr)
+                    }
+                } catch (_: Exception) {
+                    pruneStalePeers()
+                }
+            }
+        } catch (_: Exception) {
+            // Socket closed on stop
+        }
+    }
+
+    private fun broadcastLoop() {
+        repeat(3) {
+            if (!running) return
+            sendBeaconPacket(isReply = false, directTarget = null)
+            runCatching { Thread.sleep(200L) }
+        }
+        while (running) {
+            sendBeaconPacket(isReply = false, directTarget = null)
+            pruneStalePeers()
+            runCatching { Thread.sleep(1600L) }
+        }
+    }
+
+    private fun sendBeaconPacket(isReply: Boolean, directTarget: InetAddress?) {
+        val serverReady = AppRegistry.serverState.value.isRunning
+        val localIp = AppRegistry.currentLocalIp()
+        val payload = JSONObject()
+            .put("type", "GDROP_BEACON")
+            .put("id", trustStore.deviceId.value)
+            .put("alias", trustStore.deviceAlias.value)
+            .put("port", serverPort)
+            .put("ip", localIp)
+            .put("ready", serverReady)
+            .put("isReply", isReply)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+
+        val sock = listenSocket ?: return
+        if (directTarget != null) {
+            runCatching { sock.send(DatagramPacket(payload, payload.size, directTarget, DISCOVERY_PORT)) }
+            return
+        }
+
+        val targets = mutableSetOf<InetAddress>()
+        runCatching { targets.add(InetAddress.getByName(MULTICAST_GROUP)) }
+        runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val intf = interfaces.nextElement()
+                if (!intf.isUp || intf.isLoopback) continue
+                for (ia in intf.interfaceAddresses) {
+                    ia.broadcast?.let { targets.add(it) }
+                }
+            }
+        }
+
+        for (target in targets) {
+            runCatching {
+                sock.send(DatagramPacket(payload, payload.size, target, DISCOVERY_PORT))
+            }
+        }
+    }
+
+    private fun pruneStalePeers() {
+        val now = System.currentTimeMillis()
+        val kept = _peers.value.filter { now - it.lastSeenMs <= PEER_TIMEOUT_MS }
+        if (kept.size != _peers.value.size) {
+            _peers.value = kept
+        }
+    }
+}

@@ -1,0 +1,20 @@
+﻿# Signing keys & local secrets (NEVER commit)
+*.jks
+*.keystore
+keystore.properties
+local.properties
+
+# Compiled binaries & Gradle build artifacts
+*.apk
+*.aab
+.gradle/
+build/
+app/build/
+
+# IDE, OS & temporary exports
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+BeamLocal_codebase.txt

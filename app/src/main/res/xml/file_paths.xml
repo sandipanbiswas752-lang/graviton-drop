@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="temp_media" path="." />
+    <external-path name="ext_storage" path="." />
+</paths>

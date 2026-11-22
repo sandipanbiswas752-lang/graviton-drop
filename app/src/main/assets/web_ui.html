@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Graviton Drop — PC Link</title>
+<style>
+  :root {
+    --bg: #F4F2EC; --panel: #ECE9E0; --card: #FAF8F4;
+    --ink: #181816; --muted: #6E6B63; --line: #D4D0C5;
+    --accent: #FF4F00; --code-bg: #EFECE3;
+    --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--card); flex-shrink: 0;
+  }
+  .brand { font-family: var(--mono); font-weight: 700; letter-spacing: 0.08em; font-size: 13px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 8px; }
+  .hdr-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .status { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  #lockBox {
+    max-width: 380px; width: 92%; margin: 80px auto; padding: 24px;
+    background: var(--card); border: 1px solid var(--line);
+  }
+  #lockBox h2 { margin: 0 0 8px; font-size: 17px; }
+  #lockBox p { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: stretch; }
+  input[type="text"], select, textarea {
+    padding: 8px 10px; border: 1px solid var(--line); background: var(--bg);
+    font-family: var(--mono); font-size: 12.5px; color: var(--ink); outline: none;
+  }
+  input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  textarea {
+    flex: 1; resize: vertical; min-height: 52px; max-height: 260px;
+    line-height: 1.4; white-space: pre; overflow-wrap: normal; overflow-x: auto;
+  }
+  button {
+    display: inline-flex; align-items: center; gap: 5px; justify-content: center;
+    padding: 8px 12px; border: 1px solid var(--ink); background: var(--ink); color: var(--card);
+    font-family: var(--mono); font-size: 11px; font-weight: 600; cursor: pointer; letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  button svg, .ic { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.ghost { background: transparent; color: var(--ink); border-color: var(--line); padding: 4px 8px; font-size: 10.5px; }
+  button.ghost.active { border-color: var(--accent); color: var(--accent); }
+  button.attach-btn {
+    width: 48px; padding: 0; flex-shrink: 0;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line);
+    transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.1s;
+  }
+  button.attach-btn svg { width: 21px; height: 21px; stroke-width: 2.2; }
+  button.attach-btn:hover { border-color: var(--accent); color: var(--accent); background: #FFF4EE; }
+  button.attach-btn:active { transform: scale(0.95); }
+
+  main {
+    display: none; flex: 1; min-height: 0; width: 100%;
+    padding: 12px 14px; gap: 0; overflow: hidden;
+  }
+  .col-left {
+    display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0;
+    overflow-y: auto; padding-right: 4px; flex: 0 0 42%;
+  }
+  .resizer {
+    width: 12px; cursor: col-resize; display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0; user-select: none;
+  }
+  .resizer::after {
+    content: ""; width: 3px; height: 48px; background: var(--line); border-radius: 2px; transition: background 0.15s;
+  }
+  .resizer:hover::after, .resizer.dragging::after { background: var(--accent); }
+  .col-right {
+    display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0;
+  }
+  @media (max-width: 820px) {
+    body { overflow: auto; }
+    main { flex-direction: column; overflow: visible; gap: 12px; }
+    .col-left { flex: none !important; width: 100% !important; padding-right: 0; }
+    .resizer { display: none; }
+    .col-right { min-height: 520px; }
+  }
+
+  .pane {
+    background: var(--card); border: 1px solid var(--line); padding: 12px;
+    display: flex; flex-direction: column; min-width: 0;
+  }
+  .pane.fill { flex: 1; min-height: 0; }
+  .pane-title {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .drop {
+    border: 1.5px dashed var(--line); background: var(--bg); padding: 20px 14px;
+    text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: #FFF4EE; }
+  .drop-plus {
+    width: 46px; height: 46px; margin: 0 auto 10px;
+    border-radius: 50%; border: 1.5px solid var(--accent);
+    background: rgba(255, 79, 0, 0.09); color: var(--accent);
+    display: flex; align-items: center; justify-content: center;
+    transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
+  }
+  .drop-plus svg {
+    width: 24px; height: 24px; stroke: currentColor; fill: none;
+    stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .drop:hover .drop-plus, .drop.over .drop-plus {
+    background: var(--accent); color: #fff; transform: scale(1.06);
+  }
+  .drop strong { display: block; font-size: 13px; margin-bottom: 3px; }
+  .drop span { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  .meter { height: 6px; background: var(--panel); margin-top: 10px; overflow: hidden; display: none; }
+  .meter > div { height: 100%; width: 0%; background: var(--accent); transition: width 0.08s linear; }
+  #uploadNote { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 6px; min-height: 16px; }
+  #chatUploadNote {
+    display: none; font-family: var(--mono); font-size: 11px; color: var(--accent);
+    background: #FFF4EE; border: 1px solid var(--accent); padding: 5px 9px; margin-bottom: 6px;
+  }
+  .list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; min-width: 0; }
+  .item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); min-width: 0;
+  }
+  .item-info { min-width: 0; flex: 1; }
+  .item-name { font-size: 12.5px; font-weight: 600; word-break: break-word; }
+  .item-meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  a.dl {
+    text-decoration: none; font-family: var(--mono); font-size: 10.5px; font-weight: 700;
+    padding: 5px 10px; background: var(--accent); color: #fff; white-space: nowrap; flex-shrink: 0;
+  }
+
+  .chat-controls {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px;
+  }
+  .chat-controls select { max-width: 170px; padding: 5px 8px; font-size: 11px; }
+  .search-wrap {
+    flex: 1; min-width: 150px; display: flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line); background: var(--bg); padding: 0 8px;
+  }
+  .search-wrap input { border: none; background: transparent; padding: 5px 0; width: 100%; }
+  .chat-feed {
+    flex: 1; min-height: 0; overflow-y: auto; background: var(--bg); border: 1px solid var(--line);
+    padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .chat-feed.over { border: 1.5px dashed var(--accent); background: #FFF4EE; }
+  .date-pill {
+    align-self: center; font-family: var(--mono); font-size: 10.5px; font-weight: 700;
+    color: var(--muted); background: var(--panel); border: 1px solid var(--line);
+    padding: 3px 10px; margin: 4px 0; letter-spacing: 0.04em;
+  }
+  .bubble {
+    padding: 8px 10px; border: 1px solid var(--line); background: var(--card);
+    max-width: 96%; min-width: 0;
+  }
+  .bubble.me { align-self: flex-end; border-color: var(--ink); }
+  .bubble-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: 10px; color: var(--muted); margin-bottom: 6px;
+  }
+  .bubble-text {
+    margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; font-family: var(--sans);
+  }
+  .bubble-code {
+    margin: 0; padding: 8px 10px; background: var(--code-bg); border: 1px solid var(--line);
+    font-family: var(--mono); font-size: 12px; line-height: 1.45;
+    white-space: pre; overflow-x: auto; tab-size: 4; max-height: 360px; overflow-y: auto;
+  }
+  .chat-img-wrap { margin-top: 6px; }
+  .chat-img {
+    display: block; max-width: 100%; max-height: 300px; border: 1px solid var(--line);
+    background: var(--bg); object-fit: contain;
+  }
+  .chat-audio { width: 100%; max-width: 340px; height: 36px; margin-top: 6px; }
+  .media-bar { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+  .copy-help {
+    display: none; margin-top: 6px; padding: 7px 9px; background: var(--panel);
+    border: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--ink);
+  }
+  .hint { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 4px; }
+  .err { color: var(--accent); font-family: var(--mono); font-size: 12px; margin-top: 8px; }
+  @media print {
+    header, #lockBox, .col-left, .resizer, .chat-controls, #chatUploadNote, .row, .hint, .ghost, .media-bar, .copy-help { display: none !important; }
+    body, main, .col-right, .pane, .chat-feed { display: block !important; height: auto !important; overflow: visible !important; border: none !important; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span>GRAVITON DROP // PC LINK</div>
+  <div class="hdr-right">
+    <button class="ghost" id="layFiles">FILES WIDE</button>
+    <button class="ghost active" id="laySplit">SPLIT</button>
+    <button class="ghost" id="layChat">CHAT WIDE</button>
+    <span class="status" id="urlChip"></span>
+    <button class="ghost" id="copyUrlBtn">
+      <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11"/><path d="M5 15H4V4h11v1"/></svg>COPY URL
+    </button>
+    <div class="status" id="deviceLabel">LOCKED</div>
+  </div>
+</header>
+
+<section id="lockBox">
+  <h2>Enter 4-Digit Phone PIN</h2>
+  <p>Check your Graviton Drop phone screen for the active PIN. 100% offline over local Wi-Fi.</p>
+  <div class="row">
+    <input id="pinInput" type="text" maxlength="4" placeholder="0000" style="flex:1;" autofocus />
+    <button class="accent" id="unlockBtn">CONNECT</button>
+  </div>
+  <div class="err" id="pinErr"></div>
+</section>
+
+<main id="app">
+  <div class="col-left" id="leftPane">
+    <section class="pane">
+      <div class="pane-title">
+        <span>Send Laptop to Phone</span>
+        <span>Ctrl+V pastes screenshot</span>
+      </div>
+      <div class="drop" id="dropZone">
+        <div class="drop-plus" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </div>
+        <strong>Drop files here or click to pick</strong>
+        <span>Or press Ctrl + V anywhere to beam a screenshot instantly</span>
+        <input id="fileInput" type="file" multiple hidden />
+      </div>
+      <div class="meter" id="meter"><div id="meterFill"></div></div>
+      <div id="uploadNote"></div>
+    </section>
+
+    <section class="pane">
+      <div class="pane-title">
+        <span>Files Ready from Phone</span>
+        <span id="phoneCount">0 files</span>
+      </div>
+      <div class="list" id="phoneFiles"></div>
+    </section>
+
+    <section class="pane">
+      <div class="pane-title">
+        <span>Saved on Phone (Downloads/GravitonDrop)</span>
+        <span id="recvCount">0 files</span>
+      </div>
+      <div class="list" id="recvFiles"></div>
+    </section>
+  </div>
+
+  <div class="resizer" id="resizer" title="Drag to stretch Send/Receive and Chat windows"></div>
+
+  <div class="col-right">
+    <section class="pane fill">
+      <div class="pane-title">
+        <span>Live Chat &amp; Media Clipboard</span>
+        <span style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+          <select id="retSelect" title="Auto-delete old chats">
+            <option value="DAYS_3">Auto-Delete: 3 Days</option>
+            <option value="DAYS_10">Auto-Delete: 10 Days</option>
+            <option value="DAYS_15">Auto-Delete: 15 Days</option>
+            <option value="MONTH_1">Auto-Delete: 1 Month</option>
+            <option value="MONTH_3">Auto-Delete: 3 Months</option>
+            <option value="MONTH_6">Auto-Delete: 6 Months</option>
+            <option value="NEVER">Auto-Delete: Never</option>
+          </select>
+          <button class="ghost" id="expTxtBtn">.TXT</button>
+          <button class="ghost" id="expHtmlBtn">.HTML</button>
+          <button class="ghost" id="expPdfBtn">.PDF</button>
+        </span>
+      </div>
+
+      <div class="chat-controls">
+        <select id="chatSelect" title="Switch chat session"></select>
+        <button class="ghost" id="newChatBtn">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New
+        </button>
+        <button class="ghost" id="delChatBtn" title="Delete current chat">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Delete
+        </button>
+        <div class="search-wrap">
+          <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.8-4.8"/></svg>
+          <input id="searchInput" type="text" placeholder="Search chat, code, or file..." />
+        </div>
+      </div>
+
+      <div class="chat-feed" id="chatFeed"></div>
+      <div id="chatUploadNote"></div>
+
+      <div class="row">
+        <button class="attach-btn" id="chatAttachBtn" type="button" title="Pick &amp; send files from laptop">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <textarea id="chatInput" placeholder="Paste HTML, Java, CSS, C++, Kotlin code or type a message..."></textarea>
+        <button class="accent" id="sendChatBtn">
+          <svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>SEND
+        </button>
+      </div>
+      <div class="hint">Enter sends · Shift+Enter new line · Click + or drop files into chat to beam directly to phone</div>
+    </section>
+  </div>
+</main>
+
+<script>
+let PIN = sessionStorage.getItem("graviton_pin") || "";
+let lastStateHash = "";
+let lastData = null;
+let pendingQueue = [];
+let uploading = false;
+let chatNoteTimer = null;
+
+const $ = id => document.getElementById(id);
+const fmtSize = b => b < 1024 ? b + " B" : b < 1048576 ? (b/1024).toFixed(1) + " KB" : (b/1048576).toFixed(1) + " MB";
+const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const looksLikeCode = s => s.includes("\n") || /[<>{};]|#include|function |class |public |const |import /.test(s);
+
+const DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function dayKey(d) { return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
+function formatDateDivider(epochMs) {
+  const d = new Date(epochMs || Date.now());
+  const now = new Date();
+  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const full = `${DAYS[d.getDay()]}, ${String(d.getDate()).padStart(2,"0")} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  const k = dayKey(d);
+  if (k === dayKey(now)) return `Today · ${full}`;
+  if (k === dayKey(yest)) return `Yesterday · ${full}`;
+  return full;
+}
+
+function setUploadStatus(msg, autoHideChatMs = 0) {
+  $("uploadNote").textContent = msg;
+  const cn = $("chatUploadNote");
+  if (chatNoteTimer) { clearTimeout(chatNoteTimer); chatNoteTimer = null; }
+  if (msg) {
+    cn.textContent = msg;
+    cn.style.display = "block";
+    if (autoHideChatMs > 0) {
+      chatNoteTimer = setTimeout(() => { cn.style.display = "none"; }, autoHideChatMs);
+    }
+  } else {
+    cn.style.display = "none";
+  }
+}
+
+$("urlChip").textContent = window.location.origin;
+
+function setSplitWidth(pct) {
+  const clamped = Math.max(18, Math.min(80, pct));
+  $("leftPane").style.flex = `0 0 ${clamped}%`;
+  localStorage.setItem("graviton_split_pct", String(clamped));
+  [$("layFiles"), $("laySplit"), $("layChat")].forEach(b => b.classList.remove("active"));
+  if (clamped >= 62) $("layFiles").classList.add("active");
+  else if (clamped <= 32) $("layChat").classList.add("active");
+  else $("laySplit").classList.add("active");
+}
+const savedSplit = Number(localStorage.getItem("graviton_split_pct"));
+if (savedSplit >= 18 && savedSplit <= 80) setSplitWidth(savedSplit);
+
+$("layFiles").onclick = () => setSplitWidth(68);
+$("laySplit").onclick = () => setSplitWidth(42);
+$("layChat").onclick = () => setSplitWidth(25);
+
+let dragging = false;
+$("resizer").addEventListener("mousedown", e => {
+  dragging = true;
+  $("resizer").classList.add("dragging");
+  document.body.style.cursor = "col-resize";
+  e.preventDefault();
+});
+window.addEventListener("mousemove", e => {
+  if (!dragging) return;
+  const rect = $("app").getBoundingClientRect();
+  setSplitWidth(((e.clientX - rect.left) / rect.width) * 100);
+});
+window.addEventListener("mouseup", () => {
+  if (!dragging) return;
+  dragging = false;
+  $("resizer").classList.remove("dragging");
+  document.body.style.cursor = "";
+});
+
+function flashBtn(btn, msg, ms = 1400) {
+  const old = btn.innerHTML;
+  btn.textContent = msg;
+  setTimeout(() => btn.innerHTML = old, ms);
+}
+
+function copyText(text, btn) {
+  const done = () => flashBtn(btn, "COPIED");
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else { fallbackCopy(text, done); }
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); done(); } finally { document.body.removeChild(ta); }
+}
+
+// Writes TRUE PNG bitmap pixels to Windows Clipboard (never broken HTML tags!)
+async function copyImageToClipboard(imgEl, btn, helpEl) {
+  if (!imgEl || !imgEl.complete || imgEl.naturalWidth === 0) {
+    flashBtn(btn, "LOADING...");
+    return;
+  }
+  if (window.isSecureContext && navigator.clipboard && window.ClipboardItem) {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = imgEl.naturalWidth;
+      canvas.height = imgEl.naturalHeight;
+      canvas.getContext("2d").drawImage(imgEl, 0, 0);
+      const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      flashBtn(btn, "PNG COPIED!");
+      return;
+    } catch {}
+  }
+  // On plain HTTP without Edge flag enabled, show honest guidance instead of polluting clipboard
+  flashBtn(btn, "USE RIGHT-CLICK", 1800);
+  if (helpEl) helpEl.style.display = "block";
+}
+
+$("copyUrlBtn").onclick = () => copyText(window.location.origin + (PIN ? "  PIN: " + PIN : ""), $("copyUrlBtn"));
+
+async function apiPost(path, payload) {
+  if (!PIN) return;
+  await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Beam-Pin": PIN },
+    body: JSON.stringify(payload || {})
+  });
+  lastStateHash = "";
+  pollState();
+}
+
+async function tryUnlock(code) {
+  $("pinErr").textContent = "";
+  try {
+    const res = await fetch("/api/ping", { headers: { "X-Beam-Pin": code } });
+    if (!res.ok) { $("pinErr").textContent = "Wrong PIN. Check your phone screen."; return; }
+    const data = await res.json();
+    PIN = code;
+    sessionStorage.setItem("graviton_pin", PIN);
+    $("deviceLabel").textContent = "LINKED // " + data.device.toUpperCase();
+    $("lockBox").style.display = "none";
+    $("app").style.display = "flex";
+    pollState();
+    setInterval(pollState, 1000);
+  } catch { $("pinErr").textContent = "Phone unreachable. Ensure Graviton Drop PC Link is active."; }
+}
+
+function renderMessages(data) {
+  const q = $("searchInput").value.trim().toLowerCase();
+  const list = q ? data.messages.filter(m => m.text.toLowerCase().includes(q) || (m.fileName || "").toLowerCase().includes(q)) : data.messages;
+  const feed = $("chatFeed");
+  const wasNearBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 90;
+
+  let lastDay = "";
+  let html = "";
+  for (const m of list) {
+    const dk = dayKey(new Date(m.epochMs || Date.now()));
+    if (dk !== lastDay) {
+      lastDay = dk;
+      html += `<div class="date-pill">${esc(formatDateDivider(m.epochMs))}</div>`;
+    }
+
+    const mime = (m.mimeType || "").toLowerCase();
+    const hasFile = !!m.fileId;
+    const inlineUrl = hasFile ? `/api/download?id=${encodeURIComponent(m.fileId)}&pin=${encodeURIComponent(PIN)}&inline=1` : "";
+    const dlUrl = hasFile ? `/api/download?id=${encodeURIComponent(m.fileId)}&pin=${encodeURIComponent(PIN)}` : "";
+
+    let mediaHtml = "";
+    if (hasFile && mime.startsWith("image/")) {
+      mediaHtml = `
+        <div class="chat-img-wrap">
+          <img class="chat-img" id="img_${esc(m.id)}" src="${inlineUrl}" alt="${esc(m.fileName || 'image')}" onerror="this.parentElement.style.display='none'" />
+          <div class="media-bar">
+            <button class="accent" data-copy-img="img_${esc(m.id)}" data-help-id="help_${esc(m.id)}">COPY IMAGE</button>
+            <a class="dl" href="${dlUrl}" download>SAVE FILE</a>
+            <span class="item-meta">${window.isSecureContext ? '1-click PNG copy ready' : 'Right-click image → Copy image'}</span>
+          </div>
+          <div class="copy-help" id="help_${esc(m.id)}">
+            <strong>Quick Fix:</strong> Right-click the image above &rarr; <b>Copy image</b> (pastes straight into Gemini/WhatsApp now).<br/>
+            To unlock 1-click button forever on HTTP: open <code>edge://flags/#unsafely-treat-insecure-origin-as-secure</code>, add <code>${esc(window.location.origin)}</code>, enable &amp; relaunch Edge.
+            <button class="ghost" style="margin-left:6px;" data-copy-flag="1">COPY FLAG URL</button>
+          </div>
+        </div>`;
+    } else if (hasFile && mime.startsWith("audio/")) {
+      mediaHtml = `
+        <div class="chat-img-wrap">
+          <audio class="chat-audio" controls preload="metadata" src="${inlineUrl}"></audio>
+          <div class="media-bar">
+            <a class="dl" href="${dlUrl}" download>SAVE AUDIO</a>
+          </div>
+        </div>`;
+    } else if (hasFile) {
+      mediaHtml = `<div class="media-bar"><a class="dl" href="${dlUrl}" download>DOWNLOAD FILE</a></div>`;
+    }
+
+    const isCode = !hasFile && looksLikeCode(m.text);
+    const bodyHtml = isCode
+      ? `<pre class="bubble-code">${esc(m.text)}</pre>`
+      : `<div class="bubble-text">${esc(m.text)}</div>`;
+
+    html += `
+      <div class="bubble ${m.sender === 'LAPTOP' ? 'me' : ''}">
+        <div class="bubble-head">
+          <span>${m.sender} · ${m.timestamp}${isCode ? ' · CODE' : ''}</span>
+          <span style="display:flex;gap:4px;">
+            ${!hasFile ? `<button class="ghost" data-copy-id="${esc(m.id)}">COPY</button>` : ''}
+            <button class="ghost" data-del-id="${esc(m.id)}" title="Delete message">×</button>
+          </span>
+        </div>
+        ${bodyHtml}
+        ${mediaHtml}
+      </div>`;
+  }
+
+  feed.innerHTML = html || `<div class="item-meta">${q ? 'No matches for "' + esc(q) + '".' : 'No messages yet. Paste code, click + to pick files, or press Ctrl+V for a screenshot.'}</div>`;
+
+  feed.querySelectorAll("button[data-copy-id]").forEach(b => {
+    b.onclick = () => {
+      const msg = data.messages.find(x => x.id === b.dataset.copyId);
+      if (msg) copyText(msg.text, b);
+    };
+  });
+  feed.querySelectorAll("button[data-copy-img]").forEach(b => {
+    b.onclick = () => copyImageToClipboard($(b.dataset.copyImg), b, $(b.dataset.helpId));
+  });
+  feed.querySelectorAll("button[data-copy-flag]").forEach(b => {
+    b.onclick = () => copyText("edge://flags/#unsafely-treat-insecure-origin-as-secure", b);
+  });
+  feed.querySelectorAll("button[data-del-id]").forEach(b => {
+    b.onclick = () => apiPost("/api/chat/delete-msg", { id: b.dataset.delId });
+  });
+  if (wasNearBottom) feed.scrollTop = feed.scrollHeight;
+}
+
+async function pollState() {
+  if (!PIN) return;
+  try {
+    const res = await fetch("/api/state", { headers: { "X-Beam-Pin": PIN } });
+    if (!res.ok) return;
+    const raw = await res.text();
+    if (raw === lastStateHash) return;
+    lastStateHash = raw;
+    const data = JSON.parse(raw);
+    lastData = data;
+
+    const sel = $("chatSelect");
+    sel.innerHTML = data.chats.map(c =>
+      `<option value="${esc(c.id)}" ${c.id === data.activeChatId ? 'selected' : ''}>${esc(c.title)}</option>`
+    ).join("");
+    if (data.retention) $("retSelect").value = data.retention;
+
+    $("phoneCount").textContent = data.phoneFiles.length + " files";
+    $("phoneFiles").innerHTML = data.phoneFiles.length
+      ? data.phoneFiles.map(f => `
+          <div class="item">
+            <div class="item-info"><div class="item-name">${esc(f.name)}</div><div class="item-meta">${fmtSize(f.size)} · ${esc(f.mime)}</div></div>
+            <a class="dl" href="/api/download?id=${encodeURIComponent(f.id)}&pin=${encodeURIComponent(PIN)}" download>DOWNLOAD</a>
+          </div>`).join("")
+      : `<div class="item-meta">Files, photos, and voice notes from your phone appear here and in chat.</div>`;
+
+    $("recvCount").textContent = data.receivedFiles.length + " files";
+    $("recvFiles").innerHTML = data.receivedFiles.length
+      ? data.receivedFiles.map(f => `
+          <div class="item">
+            <div class="item-info"><div class="item-name">${esc(f.name)}</div><div class="item-meta">${fmtSize(f.size)} · ${f.timestamp}</div></div>
+            <span class="item-meta">SAVED</span>
+          </div>`).join("")
+      : `<div class="item-meta">Files sent from laptop appear here.</div>`;
+
+    renderMessages(data);
+  } catch {}
+}
+
+function enqueueFiles(files) {
+  const list = Array.from(files || []);
+  if (!list.length || !PIN) return;
+  pendingQueue.push(...list);
+  if (!uploading) processQueue();
+}
+
+function processQueue() {
+  if (!pendingQueue.length) {
+    uploading = false;
+    $("meter").style.display = "none";
+    lastStateHash = "";
+    pollState();
+    return;
+  }
+  uploading = true;
+  const file = pendingQueue.shift();
+  const start = performance.now();
+  $("meter").style.display = "block";
+  $("meterFill").style.width = "0%";
+  setUploadStatus(`Sending ${file.name} (${fmtSize(file.size)})...`);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/upload?name=" + encodeURIComponent(file.name));
+  xhr.setRequestHeader("X-Beam-Pin", PIN);
+  xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) {
+      const pct = Math.round((e.loaded / e.total) * 100);
+      const sec = Math.max(0.05, (performance.now() - start) / 1000);
+      const mbps = ((e.loaded / 1048576) / sec).toFixed(1);
+      $("meterFill").style.width = pct + "%";
+      setUploadStatus(`${file.name} · ${pct}% · ${mbps} MB/s`);
+    }
+  };
+  xhr.onload = () => {
+    const msg = xhr.status === 200 ? `Sent ${file.name} to Downloads/GravitonDrop` : `Failed: ${xhr.responseText}`;
+    setUploadStatus(msg, pendingQueue.length ? 0 : 2800);
+    processQueue();
+  };
+  xhr.onerror = () => {
+    setUploadStatus("Connection error sending " + file.name, 3500);
+    processQueue();
+  };
+  xhr.send(file);
+}
+
+async function sendChat() {
+  const raw = $("chatInput").value;
+  if (!raw.trim() || !PIN) return;
+  $("chatInput").value = "";
+  await apiPost("/api/chat", { text: raw });
+}
+
+$("chatSelect").onchange = () => apiPost("/api/chat/switch", { id: $("chatSelect").value });
+$("newChatBtn").onclick = () => {
+  const name = prompt("Optional title for new chat (leave blank for timestamp):");
+  if (name !== null) apiPost("/api/chat/new", { title: name });
+};
+$("delChatBtn").onclick = () => {
+  if (confirm("Delete the current chat thread permanently?")) apiPost("/api/chat/delete", {});
+};
+$("retSelect").onchange = () => apiPost("/api/chat/retention", { retention: $("retSelect").value });
+$("searchInput").oninput = () => { if (lastData) renderMessages(lastData); };
+
+$("expTxtBtn").onclick = () => { if (PIN) window.open("/api/export?format=txt&pin=" + encodeURIComponent(PIN)); };
+$("expHtmlBtn").onclick = () => { if (PIN) window.open("/api/export?format=html&pin=" + encodeURIComponent(PIN)); };
+$("expPdfBtn").onclick = () => window.print();
+
+$("unlockBtn").onclick = () => tryUnlock($("pinInput").value.trim());
+$("pinInput").onkeydown = e => { if (e.key === "Enter") tryUnlock($("pinInput").value.trim()); };
+$("sendChatBtn").onclick = sendChat;
+$("chatAttachBtn").onclick = () => $("fileInput").click();
+$("chatInput").onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendChat();
+  }
+};
+
+const dz = $("dropZone");
+dz.onclick = () => $("fileInput").click();
+$("fileInput").onchange = e => { enqueueFiles(e.target.files); e.target.value = ""; };
+dz.ondragover = e => { e.preventDefault(); dz.classList.add("over"); };
+dz.ondragleave = () => dz.classList.remove("over");
+dz.ondrop = e => { e.preventDefault(); dz.classList.remove("over"); enqueueFiles(e.dataTransfer.files); };
+
+const cf = $("chatFeed");
+cf.ondragover = e => { e.preventDefault(); cf.classList.add("over"); };
+cf.ondragleave = () => cf.classList.remove("over");
+cf.ondrop = e => { e.preventDefault(); cf.classList.remove("over"); enqueueFiles(e.dataTransfer.files); };
+
+window.addEventListener("paste", e => {
+  if (!PIN) return;
+  const items = e.clipboardData?.items || [];
+  const imgs = [];
+  for (const item of items) {
+    if (item.type.startsWith("image/")) {
+      const blob = item.getAsFile();
+      if (blob) {
+        const ext = item.type.split("/")[1] || "png";
+        const ts = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+        imgs.push(new File([blob], `screenshot_${ts}.${ext}`, { type: item.type }));
+      }
+    }
+  }
+  if (imgs.length) {
+    e.preventDefault();
+    enqueueFiles(imgs);
+  }
+});
+
+if (PIN) { $("pinInput").value = PIN; tryUnlock(PIN); }
+</script>
+</body>
+</html>
