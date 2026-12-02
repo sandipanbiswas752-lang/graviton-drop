@@ -60,6 +60,15 @@ data class TrustedPeer(
     val addedAt: Long
 )
 
+data class IncomingConnectionRequest(
+    val requestId: String,
+    val senderId: String,
+    val senderAlias: String,
+    val senderIp: String,
+    val senderPort: Int = 8080,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 data class TransferProgress(
     val isActive: Boolean = false,
     val fileName: String = "",
@@ -86,25 +95,40 @@ data class ReceivedFileItem(
     val savedLocation: String,
     val timestamp: String,
     val mimeType: String = "application/octet-stream",
-    val uri: Uri? = null
+    val uri: Uri? = null,
+    val senderAlias: String = ""
+)
+
+data class SentFileItem(
+    val id: String,
+    val name: String,
+    val sizeBytes: Long,
+    val peerAlias: String,
+    val peerDeviceId: String,
+    val timestamp: String,
+    val mimeType: String = "application/octet-stream",
+    val uri: Uri
 )
 
 data class ChatMessage(
     val id: String,
-    val sender: String, // "PHONE" or "LAPTOP"
+    val sender: String,
     val text: String,
     val timestamp: String,
     val epochMs: Long = System.currentTimeMillis(),
     val fileId: String? = null,
     val fileName: String? = null,
-    val mimeType: String? = null
+    val mimeType: String? = null,
+    val senderType: String = ""
 )
 
 data class ChatSummary(
     val id: String,
     val title: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val peerKey: String? = null,
+    val deviceType: String = "GENERAL"
 )
 
 enum class ChatRetention(val label: String, val fullLabel: String, val maxAgeMs: Long) {
@@ -121,5 +145,6 @@ data class ServerState(
     val isRunning: Boolean = false,
     val url: String = "",
     val pin: String = "",
-    val statusNote: String = "Offline"
+    val statusNote: String = "Offline",
+    val connectedClient: String = ""
 )

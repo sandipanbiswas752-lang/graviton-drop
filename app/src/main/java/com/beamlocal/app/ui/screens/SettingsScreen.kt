@@ -12,12 +12,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +33,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,19 +59,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -89,6 +80,7 @@ import com.beamlocal.app.features.quicktile.ReceiveTileService
 import com.beamlocal.app.features.transfer.AutoBackupMode
 import com.beamlocal.app.features.transfer.ChatBackupManager
 import com.beamlocal.app.ui.components.CraftIcons
+import com.beamlocal.app.ui.theme.CraftShapes
 import com.beamlocal.app.ui.theme.GravitonTitle
 import com.beamlocal.app.ui.theme.confirmHaptic
 import com.beamlocal.app.ui.theme.tactileClickable
@@ -97,6 +89,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,97 +109,35 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
     val savedAlias by AppRegistry.trustStore.deviceAlias.collectAsState()
     val darkGraphite by AppRegistry.trustStore.useDarkGraphite.collectAsState()
     val startOnPcLink by AppRegistry.trustStore.startOnPcLink.collectAsState()
+    val autoHideUrl by AppRegistry.trustStore.autoHideUrlOnConnect.collectAsState()
+    val chatWallpaper by AppRegistry.trustStore.chatWallpaper.collectAsState()
     val trustedPeers by AppRegistry.trustStore.trustedPeers.collectAsState()
     val retention by AppRegistry.chatRelay.retention.collectAsState()
     val chats by AppRegistry.chatRelay.chats.collectAsState()
 
-    val autoBackupMode by ChatBackupManager.mode.collectAsState()
+    val backupMode by ChatBackupManager.mode.collectAsState()
     val lastBackupMs by ChatBackupManager.lastBackupMs.collectAsState()
     val detectedBackups by ChatBackupManager.detectedBackups.collectAsState()
-    val managerWorking by ChatBackupManager.isWorking.collectAsState()
+    val backupWorking by ChatBackupManager.isWorking.collectAsState()
 
     var aliasDraft by remember(savedAlias) { mutableStateOf(savedAlias) }
-    var aliasJustSaved by remember { mutableStateOf(false) }
-    var emailJustCopied by remember { mutableStateOf(false) }
+    var aliasSavedFlash by remember { mutableStateOf(false) }
+    var emailCopiedFlash by remember { mutableStateOf(false) }
+    var sharingApk by remember { mutableStateOf(false) }
+    var showRetDropdown by remember { mutableStateOf(false) }
     var hasAllFiles by remember { mutableStateOf(PermissionHelper.hasAllFilesAccess(context)) }
-    var showRetentionMenu by remember { mutableStateOf(false) }
-    var externalBusy by remember { mutableStateOf(false) }
-    var feedbackTag by remember { mutableStateOf("Idea") }
+
+    var feedbackType by remember { mutableStateOf("IDEA") }
     var feedbackText by remember { mutableStateOf("") }
-
-    val backupBusy = managerWorking || externalBusy
-    val stampFmt = remember { SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()) }
-
-    val colors = MaterialTheme.colorScheme
-    val sharp = RoundedCornerShape(6.dp)
-    val chipShape = RoundedCornerShape(4.dp)
-    val healthyGreen = if (darkGraphite) Color(0xFF4ADE80) else Color(0xFF15803D)
-
-    LaunchedEffect(aliasJustSaved) {
-        if (aliasJustSaved) {
-            delay(1350L)
-            aliasJustSaved = false
-        }
-    }
-
-    LaunchedEffect(emailJustCopied) {
-        if (emailJustCopied) {
-            delay(1350L)
-            emailJustCopied = false
-        }
-    }
-
-    val saveBtnBg by animateColorAsState(
-        targetValue = if (aliasJustSaved) Color(0xFF16A34A) else colors.primary,
-        animationSpec = tween(200),
-        label = "saveAliasBg"
-    )
-    val copyEmailBorder by animateColorAsState(
-        targetValue = if (emailJustCopied) healthyGreen else colors.outline,
-        animationSpec = tween(180),
-        label = "copyEmailBorder"
-    )
-    val copyEmailBg by animateColorAsState(
-        targetValue = if (emailJustCopied) healthyGreen.copy(alpha = 0.13f) else Color.Transparent,
-        animationSpec = tween(180),
-        label = "copyEmailBg"
-    )
-    val copyEmailFg by animateColorAsState(
-        targetValue = if (emailJustCopied) healthyGreen else colors.onSurface,
-        animationSpec = tween(180),
-        label = "copyEmailFg"
-    )
-
-    val brandedSwitchColors = SwitchDefaults.colors(
-        checkedThumbColor = colors.onPrimary,
-        checkedTrackColor = colors.primary,
-        checkedBorderColor = colors.primary,
-        uncheckedThumbColor = colors.onSurfaceVariant,
-        uncheckedTrackColor = colors.surfaceVariant,
-        uncheckedBorderColor = colors.outline
-    )
-
-    val brandedFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.primary,
-        unfocusedBorderColor = colors.outline,
-        cursorColor = colors.primary,
-        focusedContainerColor = colors.background,
-        unfocusedContainerColor = colors.background
-    )
 
     LaunchedEffect(Unit) {
         ChatBackupManager.refreshDetectedBackups(context)
     }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                hasAllFiles = PermissionHelper.hasAllFilesAccess(context)
-                ChatBackupManager.refreshDetectedBackups(context)
-            }
-        }
-        lifecycleOwner?.lifecycle?.addObserver(observer)
-        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    LaunchedEffect(aliasSavedFlash) {
+        if (aliasSavedFlash) { delay(1300L); aliasSavedFlash = false }
+    }
+    LaunchedEffect(emailCopiedFlash) {
+        if (emailCopiedFlash) { delay(1300L); emailCopiedFlash = false }
     }
 
     val allFilesLauncher = rememberLauncherForActivityResult(
@@ -214,60 +147,122 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
         ChatBackupManager.refreshDetectedBackups(context)
     }
 
-    val driveBackupLauncher = rememberLauncherForActivityResult(
+    val saveDriveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        externalBusy = true
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val res = runCatching {
                     val json = AppRegistry.chatRelay.exportBackupJson()
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
                         out.flush()
-                    } ?: throw IllegalStateException("Could not write backup file")
+                    } ?: throw IllegalStateException("Cannot write selected file")
                 }
-            }
-            externalBusy = false
-            result.onSuccess {
-                view.confirmHaptic()
-                Toast.makeText(
-                    context,
-                    "Saved ${plural(chats.size, "chat")} to Drive/Storage!",
-                    Toast.LENGTH_LONG
-                ).show()
-            }.onFailure { err ->
-                Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_LONG).show()
+                withContext(Dispatchers.Main) {
+                    res.onSuccess {
+                        Toast.makeText(context, "Backup saved cleanly!", Toast.LENGTH_LONG).show()
+                    }.onFailure {
+                        Toast.makeText(context, "Backup failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
     }
 
-    val driveRestoreLauncher = rememberLauncherForActivityResult(
+    val restoreDriveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        externalBusy = true
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = context.contentResolver.openInputStream(uri)
-                        ?.bufferedReader(Charsets.UTF_8)
-                        ?.use { it.readText() }
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val res = runCatching {
+                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                         ?: throw IllegalStateException("Cannot read selected file")
                     AppRegistry.chatRelay.importBackupJson(raw)
                 }
+                withContext(Dispatchers.Main) {
+                    res.onSuccess { stats ->
+                        Toast.makeText(
+                            context,
+                            "Restored ${stats.chatsCount} chat(s) (+${stats.addedMessages} msgs)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure {
+                        Toast.makeText(context, "Restore failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
-            externalBusy = false
-            result.onSuccess { stats ->
-                view.confirmHaptic()
-                Toast.makeText(
-                    context,
-                    "Restored ${plural(stats.chatsCount, "chat")} (${plural(stats.addedMessages, "new message")})!",
-                    Toast.LENGTH_LONG
-                ).show()
-            }.onFailure { err ->
-                Toast.makeText(context, "Restore failed: ${err.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasAllFiles = PermissionHelper.hasAllFilesAccess(context)
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
+
+    val colors = MaterialTheme.colorScheme
+    val fmtTime = remember { SimpleDateFormat("MMM dd · HH:mm", Locale.getDefault()) }
+
+    fun requestQuickTile() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val sbm = context.getSystemService(StatusBarManager::class.java)
+            if (sbm != null) {
+                sbm.requestAddTileService(
+                    ComponentName(context, ReceiveTileService::class.java),
+                    "Graviton Drop",
+                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_launcher_foreground),
+                    context.mainExecutor
+                ) { result ->
+                    val msg = when (result) {
+                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Graviton Drop tile added!"
+                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Tile is already in Quick Settings"
+                        else -> "Tile not added"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+        }
+        Toast.makeText(context, "Swipe down Quick Settings -> Edit -> drag Graviton Drop tile", Toast.LENGTH_LONG).show()
+    }
+
+    fun shareOfflineApk() {
+        if (sharingApk) return
+        view.confirmHaptic()
+        sharingApk = true
+        scope.launch {
+            val apkUri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val srcPath = context.applicationInfo.sourceDir
+                    val srcFile = File(srcPath)
+                    val exportDir = File(context.cacheDir, "shared_export").apply { mkdirs() }
+                    val outFile = File(exportDir, "GravitonDrop-v1.1.apk")
+                    FileInputStream(srcFile).use { ins ->
+                        FileOutputStream(outFile).use { out -> ins.copyTo(out) }
+                    }
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+                }.getOrNull()
+            }
+            sharingApk = false
+            if (apkUri == null) {
+                Toast.makeText(context, "Could not prepare APK for sharing", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.android.package-archive"
+                putExtra(Intent.EXTRA_STREAM, apkUri)
+                clipData = ClipData.newRawUri("GravitonDrop-v1.1.apk", apkUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(intent, "Share Graviton Drop APK"))
+            }.onFailure {
+                Toast.makeText(context, "No app available to share APK", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -283,244 +278,270 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Header
+            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         modifier = Modifier
-                            .tactileClickable(pressedScale = 0.92f, onClick = onOpenDrawer)
-                            .background(colors.surface, sharp)
-                            .border(1.dp, colors.outline, sharp)
+                            .tactileClickable(pressedScale = 0.90f, onClick = onOpenDrawer)
+                            .background(colors.surface, CraftShapes.Button)
+                            .border(1.dp, colors.outline, CraftShapes.Button)
                             .padding(8.dp)
                     ) {
                         Icon(CraftIcons.Menu, contentDescription = "Menu", tint = colors.onSurface, modifier = Modifier.size(18.dp))
                     }
                     GravitonTitle("Settings")
                 }
-
-                StatusPill(text = "v1.0.0", accent = colors.onSurfaceVariant, neutral = true)
+                Text(
+                    text = "v1.1.0",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier
+                        .background(colors.surface, CraftShapes.Pill)
+                        .border(1.dp, colors.outline, CraftShapes.Pill)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
             }
 
-            // 1. Device Identity (with inline SAVED morph)
+            // 1. Share Graviton Drop (Offline APK Only)
+            SettingsCard(
+                icon = CraftIcons.Share,
+                title = "Share Graviton Drop",
+                badgeText = "OFFLINE",
+                badgePositive = true
+            ) {
+                Text(
+                    text = "Send the offline APK directly to family & friends.",
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    enabled = !sharingApk,
+                    onClick = { shareOfflineApk() },
+                    shape = CraftShapes.Button,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(CraftIcons.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (sharingApk) "PREPARING..." else "SHARE APK",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            // 2. Device Identity
             SettingsCard(
                 icon = CraftIcons.Phone,
                 title = "Device Identity",
-                badgeText = "ID $deviceId",
-                badgeNeutral = true
+                badgeText = "ID $deviceId"
             ) {
                 Text(
                     text = "This name appears to nearby phones and in your laptop browser.",
                     fontSize = 12.sp,
-                    color = colors.onSurfaceVariant,
-                    lineHeight = 16.sp
+                    color = colors.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
                         value = aliasDraft,
-                        onValueChange = { aliasDraft = it },
+                        onValueChange = { if (it.length <= 36) aliasDraft = it },
                         singleLine = true,
-                        textStyle = TextStyle(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.onSurface
-                        ),
-                        colors = brandedFieldColors,
-                        shape = chipShape,
+                        shape = CraftShapes.Input,
                         modifier = Modifier.weight(1f)
                     )
                     Button(
                         onClick = {
-                            view.confirmHaptic()
-                            AppRegistry.trustStore.setAlias(aliasDraft)
-                            aliasJustSaved = true
-                        },
-                        shape = chipShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = saveBtnBg,
-                            contentColor = if (aliasJustSaved) Color.White else colors.onPrimary
-                        )
-                    ) {
-                        if (aliasJustSaved) {
-                            Icon(CraftIcons.Check, contentDescription = "Saved", modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        Text(
-                            text = if (aliasJustSaved) "SAVED" else "SAVE",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            // 2. Appearance & Start Screen (+ 1-tap Quick Settings Tile on Android 13+)
-            SettingsCard(
-                icon = if (darkGraphite) CraftIcons.Moon else CraftIcons.Sun,
-                title = "Appearance & Behavior"
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("Dark Theme (Matte Graphite)", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                        Text(
-                            text = if (darkGraphite) "Matte Graphite + Amber active" else "Warm Paper Daylight active",
-                            fontSize = 11.5.sp,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = darkGraphite,
-                        onCheckedChange = {
-                            view.confirmHaptic()
-                            AppRegistry.trustStore.setDarkGraphite(it)
-                        },
-                        colors = brandedSwitchColors
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = colors.outline.copy(alpha = 0.55f))
-                Spacer(Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("Open Directly to PC Link", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                        Text(
-                            text = if (startOnPcLink) "Launches straight into PC Link & Chat" else "Launches on Home dashboard",
-                            fontSize = 11.5.sp,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = startOnPcLink,
-                        onCheckedChange = {
-                            view.tickHaptic()
-                            AppRegistry.trustStore.setStartOnPcLink(it)
-                        },
-                        colors = brandedSwitchColors
-                    )
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(color = colors.outline.copy(alpha = 0.55f))
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("Quick Settings Tile", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                            Text(
-                                text = "Toggle background receiving from your notification shade",
-                                fontSize = 11.5.sp,
-                                color = colors.onSurfaceVariant,
-                                lineHeight = 15.sp
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
+                            if (aliasDraft.isNotBlank()) {
                                 view.confirmHaptic()
-                                requestQuickSettingsTile(context)
-                            },
-                            shape = chipShape,
-                            border = BorderStroke(1.dp, colors.primary),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "ADD TILE",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = colors.primary
-                            )
-                        }
+                                AppRegistry.trustStore.setAlias(aliasDraft)
+                                AppRegistry.udpBeacon.triggerBurst()
+                                aliasSavedFlash = true
+                            }
+                        },
+                        shape = CraftShapes.Button,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (aliasSavedFlash) Color(0xFF16A34A) else colors.primary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 15.dp)
+                    ) {
+                        Text(
+                            text = if (aliasSavedFlash) "SAVED" else "SAVE",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
 
-            // 3. Chat Auto-Delete
+            // 3. Appearance & Chat Customization
+            SettingsCard(icon = CraftIcons.Sun, title = "Appearance & Chat") {
+                SettingsToggleRow(
+                    title = "Dark Theme (Matte Graphite)",
+                    subtitle = if (darkGraphite) "Matte Graphite + Amber active" else "Warm Paper Daylight active",
+                    checked = darkGraphite,
+                    onCheckedChange = {
+                        view.confirmHaptic()
+                        AppRegistry.trustStore.setDarkGraphite(it)
+                    }
+                )
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
+                SettingsToggleRow(
+                    title = "Auto-Hide URL & PIN When Connected",
+                    subtitle = "Keeps chat spacious while typing; tap PIN anytime to show",
+                    checked = autoHideUrl,
+                    onCheckedChange = {
+                        view.tickHaptic()
+                        AppRegistry.trustStore.setAutoHideUrlOnConnect(it)
+                    }
+                )
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
+                Text("Chat Wallpaper", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(2.dp))
+                Text("Pick the background canvas behind your chat bubbles", fontSize = 11.5.sp, color = colors.onSurfaceVariant)
+                Spacer(Modifier.height(9.dp))
+                val wallpaperOptions = listOf(
+                    Triple("SAND", "Warm", if (darkGraphite) Color(0xFF1E1C18) else Color(0xFFE6DFD2)),
+                    Triple("MINT", "Mint", if (darkGraphite) Color(0xFF122319) else Color(0xFFDCE8DF)),
+                    Triple("SKY", "Sky", if (darkGraphite) Color(0xFF121C2A) else Color(0xFFDFE7F0)),
+                    Triple("MINIMAL", "Flat", if (darkGraphite) Color(0xFF181917) else Color(0xFFEFECE4))
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    wallpaperOptions.forEach { (key, label, swatch) ->
+                        val active = chatWallpaper.equals(key, ignoreCase = true)
+                        val border by animateColorAsState(
+                            targetValue = if (active) colors.primary else colors.outline,
+                            animationSpec = tween(160),
+                            label = "wpBorder"
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .tactileClickable(pressedScale = 0.94f) {
+                                    AppRegistry.trustStore.setChatWallpaper(key)
+                                }
+                                .background(colors.background, CraftShapes.Button)
+                                .border(if (active) 1.6.dp else 1.dp, border, CraftShapes.Button)
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .background(swatch, CircleShape)
+                                    .border(1.dp, colors.outline, CircleShape)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = label,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 9.5.sp,
+                                color = if (active) colors.primary else colors.onSurface
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 10.dp))
+                SettingsToggleRow(
+                    title = "Open Directly to PC Link",
+                    subtitle = if (startOnPcLink) "Launches straight into PC Link" else "Launches on Home dashboard",
+                    checked = startOnPcLink,
+                    onCheckedChange = {
+                        view.tickHaptic()
+                        AppRegistry.trustStore.setStartOnPcLink(it)
+                    }
+                )
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Quick Settings Tile", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(
+                            "Toggle background receiving from your notification shade",
+                            fontSize = 11.5.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            view.tickHaptic()
+                            requestQuickTile()
+                        },
+                        shape = CraftShapes.Pill,
+                        border = BorderStroke(1.dp, colors.primary),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("ADD TILE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.5.sp, color = colors.primary)
+                    }
+                }
+            }
+
+            // 4. Chat Auto-Delete
             SettingsCard(
                 icon = CraftIcons.Timer,
                 title = "Chat Auto-Delete",
-                badgeText = retention.label.uppercase(),
-                badgeNeutral = retention == ChatRetention.NEVER
+                badgeText = retention.label.uppercase()
             ) {
                 Text(
                     text = "Automatically clean up older PC Link messages after your chosen window.",
                     fontSize = 12.sp,
-                    color = colors.onSurfaceVariant,
-                    lineHeight = 16.sp
+                    color = colors.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tactileClickable(pressedScale = 0.985f) { showRetentionMenu = true }
-                            .background(colors.background, chipShape)
-                            .border(1.dp, colors.outline, chipShape)
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                            .tactileClickable(pressedScale = 0.98f) { showRetDropdown = true }
+                            .background(colors.background, CraftShapes.Input)
+                            .border(1.dp, colors.outline, CraftShapes.Input)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(CraftIcons.Timer, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = retention.fullLabel,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                color = colors.onSurface
-                            )
+                            Text(retention.fullLabel, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
                         }
-                        Text(text = "▾", fontSize = 16.sp, color = colors.onSurfaceVariant)
+                        Text("▾", fontSize = 14.sp, color = colors.onSurfaceVariant)
                     }
-
-                    DropdownMenu(
-                        expanded = showRetentionMenu,
-                        onDismissRequest = { showRetentionMenu = false }
-                    ) {
+                    DropdownMenu(expanded = showRetDropdown, onDismissRequest = { showRetDropdown = false }) {
                         ChatRetention.entries.forEach { mode ->
-                            val isSelected = mode == retention
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (isSelected) "● ${mode.fullLabel}" else mode.fullLabel,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) colors.primary else colors.onSurface,
-                                        fontSize = 13.5.sp
+                                        text = if (mode == retention) "● ${mode.fullLabel}" else mode.fullLabel,
+                                        fontWeight = if (mode == retention) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (mode == retention) colors.primary else colors.onSurface
                                     )
                                 },
                                 onClick = {
                                     view.tickHaptic()
                                     AppRegistry.chatRelay.setRetention(mode)
-                                    showRetentionMenu = false
-                                    Toast.makeText(context, "Auto-delete: ${mode.fullLabel}", Toast.LENGTH_SHORT).show()
+                                    showRetDropdown = false
                                 }
                             )
                         }
@@ -528,163 +549,74 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 }
             }
 
-            // 4. Optional Auto-Backup & Restore
+            // 5. Chat Backup & Restore
             SettingsCard(
                 icon = CraftIcons.Refresh,
                 title = "Chat Backup & Restore",
-                badgeText = if (autoBackupMode == AutoBackupMode.OFF) "MANUAL" else "AUTO · ${autoBackupMode.label}",
-                badgeAccent = if (autoBackupMode == AutoBackupMode.OFF) colors.onSurfaceVariant else healthyGreen,
-                badgeNeutral = autoBackupMode == AutoBackupMode.OFF
+                badgeText = if (backupMode == AutoBackupMode.OFF) "MANUAL" else backupMode.label
             ) {
                 Text(
-                    text = "Auto-saves ${plural(chats.size, "chat thread")} to Downloads/GravitonDrop so reinstalls recover cleanly.",
+                    text = "Auto-saves ${chats.size} chat thread(s) to Downloads/GravitonDrop so reinstalls recover cleanly.",
                     fontSize = 12.sp,
-                    color = colors.onSurfaceVariant,
-                    lineHeight = 16.sp
+                    color = colors.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    AutoBackupMode.entries.forEach { mode ->
-                        val active = autoBackupMode == mode
-                        val pillBg by animateColorAsState(
-                            targetValue = if (active) colors.primary else colors.background,
-                            animationSpec = tween(180),
-                            label = "backupModeBg"
-                        )
-                        val pillBorder by animateColorAsState(
-                            targetValue = if (active) colors.primary else colors.outline,
-                            animationSpec = tween(180),
-                            label = "backupModeBorder"
-                        )
-                        val pillFg by animateColorAsState(
-                            targetValue = if (active) colors.onPrimary else colors.onSurface,
-                            animationSpec = tween(180),
-                            label = "backupModeFg"
-                        )
+                    AutoBackupMode.entries.forEach { m ->
+                        val active = m == backupMode
+                        val bg by animateColorAsState(if (active) colors.primary else colors.background, tween(170), label = "bakBg")
+                        val fg by animateColorAsState(if (active) colors.onPrimary else colors.onSurface, tween(170), label = "bakFg")
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .tactileClickable(pressedScale = 0.96f) {
-                                    ChatBackupManager.setMode(mode)
-                                    Toast.makeText(context, "Auto-backup: ${mode.desc}", Toast.LENGTH_SHORT).show()
-                                }
-                                .background(pillBg, chipShape)
-                                .border(1.dp, pillBorder, chipShape)
+                                .tactileClickable(pressedScale = 0.94f) { ChatBackupManager.setMode(m) }
+                                .background(bg, CraftShapes.Pill)
+                                .border(1.dp, if (active) colors.primary else colors.outline, CraftShapes.Pill)
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = mode.label,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = pillFg
-                            )
+                            Text(m.label, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp, color = fg)
                         }
                     }
                 }
-
+                if (lastBackupMs > 0L) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Last auto-backup: ${fmtTime.format(Date(lastBackupMs))}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = colors.onSurfaceVariant
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = autoBackupMode.desc,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (lastBackupMs > 0L) {
-                                "Last saved ${stampFmt.format(Date(lastBackupMs))}"
-                            } else {
-                                "No local snapshot yet"
-                            },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        enabled = !backupBusy,
+                    Button(
+                        enabled = !backupWorking,
                         onClick = {
                             view.confirmHaptic()
                             scope.launch {
                                 val res = ChatBackupManager.backupNow(context)
                                 res.onSuccess { path ->
-                                    Toast.makeText(context, "Saved: $path", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Saved: $path", Toast.LENGTH_LONG).show()
                                 }.onFailure { err ->
-                                    Toast.makeText(context, "Backup failed: ${err.message}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, err.message ?: "Backup failed", Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
-                        shape = chipShape,
-                        border = BorderStroke(1.dp, colors.outline),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                        shape = CraftShapes.Button,
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Text(
-                            text = if (backupBusy) "..." else "BACK UP NOW",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp
-                        )
+                        Text(if (backupWorking) "..." else "BACKUP NOW", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
                     }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = colors.outline.copy(alpha = 0.55f))
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "DETECTED BACKUPS (${detectedBackups.size})",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = colors.primary
-                    )
-                    Text(
-                        text = "RESCAN",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = colors.onSurface,
-                        modifier = Modifier.clickable {
-                            view.tickHaptic()
-                            ChatBackupManager.refreshDetectedBackups(context)
-                            Toast.makeText(context, "Scanning Downloads for backups...", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                if (detectedBackups.isEmpty()) {
-                    Text(
-                        text = if (hasAllFiles) {
-                            "No backup files found in Downloads/GravitonDrop yet."
-                        } else {
-                            "Grant All Files Access below to detect past backups automatically, or pick a file from Google Drive."
-                        },
-                        fontSize = 11.5.sp,
-                        color = colors.onSurfaceVariant,
-                        lineHeight = 16.sp
-                    )
-                } else {
-                    val latest = detectedBackups.first()
-                    Button(
-                        enabled = !backupBusy,
+                    OutlinedButton(
+                        enabled = !backupWorking,
                         onClick = {
                             view.confirmHaptic()
                             scope.launch {
@@ -692,267 +624,212 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                                 res.onSuccess { (entry, stats) ->
                                     Toast.makeText(
                                         context,
-                                        "Restored ${plural(stats.chatsCount, "chat")} (${plural(stats.addedMessages, "new msg")}) from ${entry.fileName}",
+                                        "Restored ${stats.chatsCount} chat(s) from ${entry.fileName}",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }.onFailure { err ->
-                                    Toast.makeText(context, "Restore failed: ${err.message}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, err.message ?: "No local backup found", Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
-                        shape = chipShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = CraftShapes.Button,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(CraftIcons.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "RESTORE LATEST (${plural(latest.chatsCount, "CHAT").uppercase()} · ${plural(latest.messagesCount, "MSG").uppercase()})",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        detectedBackups.take(4).forEachIndexed { idx, entry ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tactileClickable(enabled = !backupBusy, pressedScale = 0.985f) {
-                                        scope.launch {
-                                            val res = ChatBackupManager.restoreFromEntry(context, entry)
-                                            res.onSuccess { stats ->
-                                                view.confirmHaptic()
-                                                Toast.makeText(
-                                                    context,
-                                                    "Restored ${plural(stats.chatsCount, "chat")} (${plural(stats.addedMessages, "new message")})!",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }.onFailure { err ->
-                                                Toast.makeText(context, "Restore failed: ${err.message}", Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    }
-                                    .background(colors.background, chipShape)
-                                    .border(1.dp, if (idx == 0) colors.primary.copy(alpha = 0.6f) else colors.outline, chipShape)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.fileName,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${stampFmt.format(Date(entry.exportedAtMs))} · ${plural(entry.chatsCount, "chat")} · ${plural(entry.messagesCount, "msg")}",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.5.sp,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                StatusPill(
-                                    text = if (idx == 0) "LATEST" else "RESTORE",
-                                    accent = colors.primary,
-                                    modifier = Modifier.padding(start = 8.dp)
-                                )
-                            }
-                        }
+                        Text("RESTORE LATEST", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                if (detectedBackups.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    val latest = detectedBackups.first()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.background, CraftShapes.InnerCard)
+                            .border(1.dp, colors.outline, CraftShapes.InnerCard)
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = latest.fileName,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${latest.chatsCount} chat(s) · ${latest.messagesCount} msgs · ${fmtTime.format(Date(latest.exportedAtMs))}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "RESTORE",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .clickable {
+                                    scope.launch {
+                                        val res = ChatBackupManager.restoreFromEntry(context, latest)
+                                        res.onSuccess { stats ->
+                                            Toast.makeText(context, "Restored ${stats.chatsCount} chat(s)", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                        )
+                    }
+                }
 
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        enabled = !backupBusy,
                         onClick = {
-                            view.tickHaptic()
-                            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                            driveBackupLauncher.launch("GravitonDrop_Backup_$stamp.json")
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+                            saveDriveLauncher.launch("GravitonDrop_Backup_$stamp.json")
                         },
-                        shape = chipShape,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
+                        shape = CraftShapes.Button,
                         border = BorderStroke(1.dp, colors.primary),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(CraftIcons.Export, contentDescription = null, tint = colors.primary, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "SAVE TO DRIVE",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.primary,
-                            maxLines = 1
-                        )
+                        Text("SAVE TO DRIVE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp, color = colors.primary)
                     }
                     OutlinedButton(
-                        enabled = !backupBusy,
-                        onClick = {
-                            view.tickHaptic()
-                            driveRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
-                        shape = chipShape,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
-                        border = BorderStroke(1.dp, colors.onSurface),
+                        onClick = { restoreDriveLauncher.launch(arrayOf("application/json", "*/*")) },
+                        shape = CraftShapes.Button,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(CraftIcons.Folder, contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "FROM DRIVE / FILE",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
+                        Text("FROM DRIVE / FILE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     }
                 }
             }
 
-            // 5. Permissions & Storage
+            // 6. Permissions & Storage
             SettingsCard(
                 icon = CraftIcons.Folder,
                 title = "Permissions & Storage",
-                badgeText = if (hasAllFiles) "ALL SET" else "ACTION NEEDED",
-                badgeAccent = if (hasAllFiles) healthyGreen else colors.primary
+                badgeText = if (hasAllFiles) "ALL SET" else "ACTION",
+                badgePositive = hasAllFiles
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("All Files Access", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                            StatusPill(
-                                text = if (hasAllFiles) "GRANTED" else "OFF",
-                                accent = if (hasAllFiles) healthyGreen else colors.primary
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("All Files Access", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                text = if (hasAllFiles) "GRANTED" else "NEEDED",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                color = if (hasAllFiles) Color(0xFF16A34A) else colors.primary,
+                                modifier = Modifier
+                                    .background(
+                                        (if (hasAllFiles) Color(0xFF16A34A) else colors.primary).copy(alpha = 0.12f),
+                                        CraftShapes.Pill
+                                    )
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Required for browsing PDFs, Docs & past backup snapshots",
+                            "Required for browsing PDFs, Docs & past backup snapshots",
                             fontSize = 11.5.sp,
-                            color = colors.onSurfaceVariant,
-                            lineHeight = 15.sp
+                            color = colors.onSurfaceVariant
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(
-                        onClick = {
-                            view.tickHaptic()
-                            allFilesLauncher.launch(PermissionHelper.allFilesAccessIntent(context))
-                        },
-                        shape = chipShape,
-                        border = BorderStroke(1.dp, colors.outline),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                        onClick = { runCatching { allFilesLauncher.launch(PermissionHelper.allFilesAccessIntent(context)) } },
+                        shape = CraftShapes.Pill,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = if (hasAllFiles) "MANAGE" else "GRANT",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp
-                        )
+                        Text("MANAGE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = colors.outline.copy(alpha = 0.55f))
-                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Temporary Media Cache", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Temporary Media Cache", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Text(
-                            text = "Clears temporary camera snaps, voice clips & clipboard images",
+                            "Clears temporary camera snaps, voice clips & clipboard images",
                             fontSize = 11.5.sp,
-                            color = colors.onSurfaceVariant,
-                            lineHeight = 15.sp
+                            color = colors.onSurfaceVariant
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = {
                             view.confirmHaptic()
                             val freed = AppRegistry.clearTempCache(context)
-                            Toast.makeText(context, "Cleared ${AppRegistry.formatBytes(freed)}", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Freed ${AppRegistry.formatBytes(freed)}", Toast.LENGTH_SHORT).show()
                         },
-                        shape = chipShape,
-                        border = BorderStroke(1.dp, colors.outline),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                        shape = CraftShapes.Pill,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text("CLEAR", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     }
                 }
             }
 
-            // 6. Trusted Phones
+            // 7. Trusted Phones
             SettingsCard(
                 icon = CraftIcons.Shield,
                 title = "Trusted Phones",
                 badgeText = "${trustedPeers.size} PAIRED",
-                badgeAccent = if (trustedPeers.isNotEmpty()) healthyGreen else colors.onSurfaceVariant,
-                badgeNeutral = trustedPeers.isEmpty()
+                badgePositive = trustedPeers.isNotEmpty()
             ) {
                 if (trustedPeers.isEmpty()) {
                     Text(
-                        text = "No paired phones yet. Pair once with a 4-digit PIN on Phone Share to skip future PIN prompts automatically.",
+                        text = "No paired phones yet. Tap any nearby phone on Phone Share to connect two-way.",
                         fontSize = 12.sp,
-                        color = colors.onSurfaceVariant,
-                        lineHeight = 17.sp
+                        color = colors.onSurfaceVariant
                     )
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         trustedPeers.forEach { peer ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(colors.background, chipShape)
-                                    .border(1.dp, colors.outline, chipShape)
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    .background(colors.background, CraftShapes.InnerCard)
+                                    .border(1.dp, colors.outline, CraftShapes.InnerCard)
+                                    .padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(peer.alias, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text(
-                                        text = "ID: ${peer.deviceId}",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        color = colors.onSurfaceVariant
-                                    )
+                                    Text(peer.alias, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("ID: ${peer.deviceId}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.onSurfaceVariant)
                                 }
                                 Text(
                                     text = "REMOVE",
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
                                     color = Color(0xFFDC2626),
                                     modifier = Modifier
-                                        .clickable {
+                                        .tactileClickable {
                                             view.confirmHaptic()
                                             AppRegistry.trustStore.removeTrustedPeer(peer.deviceId)
                                             AppRegistry.udpBeacon.refreshTrustBadges()
+                                            Toast.makeText(context, "Removed ${peer.alias}", Toast.LENGTH_SHORT).show()
                                         }
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
@@ -962,249 +839,100 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 }
             }
 
-            // 7. Support & Feedback (with inline COPIED morph)
-            SettingsCard(
-                icon = CraftIcons.Mail,
-                title = "Support & Feedback"
-            ) {
+            // 8. Support & Feedback
+            SettingsCard(icon = CraftIcons.Mail, title = "Support & Feedback") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.background, chipShape)
-                        .border(1.dp, colors.outline, chipShape)
-                        .clickable {
-                            view.tickHaptic()
-                            launchSupportEmail(
-                                context = context,
-                                subject = "Graviton Drop Support",
-                                body = "\n\n---\nDevice: ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
-                            )
+                        .tactileClickable(pressedScale = 0.985f) {
+                            val emailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL"))
+                                .putExtra(Intent.EXTRA_SUBJECT, "Graviton Drop v1.1.0 Support")
+                            runCatching { context.startActivity(emailIntent) }
                         }
-                        .padding(10.dp),
+                        .background(colors.background, CraftShapes.InnerCard)
+                        .border(1.dp, colors.outline, CraftShapes.InnerCard)
+                        .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(CraftIcons.Mail, contentDescription = "Email", tint = colors.primary, modifier = Modifier.size(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Icon(CraftIcons.Mail, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
                         Column {
-                            Text(
-                                text = SUPPORT_EMAIL,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = colors.primary
-                            )
-                            Text(
-                                text = "Tap to email directly",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
-                            )
+                            Text(SUPPORT_EMAIL, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.primary)
+                            Text("Tap to email directly", fontSize = 11.sp, color = colors.onSurfaceVariant)
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .tactileClickable(pressedScale = 0.94f, haptic = false) {
-                                view.confirmHaptic()
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Support Email", SUPPORT_EMAIL))
-                                emailJustCopied = true
-                            }
-                            .background(copyEmailBg, chipShape)
-                            .border(1.dp, copyEmailBorder, chipShape)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    OutlinedButton(
+                        onClick = {
+                            view.confirmHaptic()
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Support Email", SUPPORT_EMAIL))
+                            emailCopiedFlash = true
+                        },
+                        shape = CraftShapes.Pill,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        if (emailJustCopied) {
-                            Icon(CraftIcons.Check, contentDescription = "Copied", tint = copyEmailFg, modifier = Modifier.size(12.dp))
-                        }
+                        Text(if (emailCopiedFlash) "COPIED" else "COPY", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("BUG", "IDEA", "HELP").forEach { tag ->
+                        val active = feedbackType == tag
                         Text(
-                            text = if (emailJustCopied) "COPIED" else "COPY",
+                            text = tag,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = copyEmailFg
+                            fontSize = 10.5.sp,
+                            color = if (active) colors.onPrimary else colors.onSurface,
+                            modifier = Modifier
+                                .tactileClickable(pressedScale = 0.92f) { feedbackType = tag }
+                                .background(if (active) colors.primary else colors.background, CraftShapes.Pill)
+                                .border(1.dp, if (active) colors.primary else colors.outline, CraftShapes.Pill)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Bug", "Idea", "Help").forEach { tag ->
-                        val active = feedbackTag == tag
-                        val tagBg by animateColorAsState(
-                            targetValue = if (active) colors.primary else colors.background,
-                            animationSpec = tween(160),
-                            label = "tagBg"
-                        )
-                        val tagBorder by animateColorAsState(
-                            targetValue = if (active) colors.primary else colors.outline,
-                            animationSpec = tween(160),
-                            label = "tagBorder"
-                        )
-                        val tagFg by animateColorAsState(
-                            targetValue = if (active) colors.onPrimary else colors.onSurface,
-                            animationSpec = tween(160),
-                            label = "tagFg"
-                        )
-                        Text(
-                            text = tag.uppercase(),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = tagFg,
-                            modifier = Modifier
-                                .tactileClickable(pressedScale = 0.94f) { feedbackTag = tag }
-                                .background(tagBg, chipShape)
-                                .border(1.dp, tagBorder, chipShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
+
                 OutlinedTextField(
                     value = feedbackText,
                     onValueChange = { feedbackText = it },
                     placeholder = { Text("Share a bug report, feature idea, or question...", fontSize = 12.5.sp) },
-                    textStyle = TextStyle(fontSize = 13.sp, color = colors.onSurface),
-                    colors = brandedFieldColors,
-                    shape = chipShape,
                     minLines = 3,
                     maxLines = 5,
+                    shape = CraftShapes.Input,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(8.dp))
+
+                Spacer(Modifier.height(10.dp))
+
                 Button(
                     onClick = {
-                        if (feedbackText.isBlank()) {
-                            view.tickHaptic()
-                            Toast.makeText(context, "Write a short message first", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
                         view.confirmHaptic()
-                        val fullBody = "${feedbackText.trim()}\n\n---\nType: $feedbackTag\nDevice: ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
-                        launchSupportEmail(
-                            context = context,
-                            subject = "Graviton Drop Feedback [$feedbackTag]",
-                            body = fullBody
-                        )
-                        feedbackText = ""
+                        val body = "${feedbackText.trim()}\n\n---\nApp: Graviton Drop v1.1.0\nDevice: $savedAlias (Android ${Build.VERSION.RELEASE})"
+                        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL")).apply {
+                            putExtra(Intent.EXTRA_SUBJECT, "[$feedbackType] Graviton Drop v1.1.0")
+                            putExtra(Intent.EXTRA_TEXT, body)
+                        }
+                        runCatching { context.startActivity(intent) }.onFailure {
+                            Toast.makeText(context, "No email app found — email $SUPPORT_EMAIL", Toast.LENGTH_LONG).show()
+                        }
                     },
-                    shape = chipShape,
+                    shape = CraftShapes.Button,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("SUBMIT FEEDBACK", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text("SUBMIT FEEDBACK", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
 
-            // Studio Footer
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Made by",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = colors.onSurfaceVariant
-                )
-                Spacer(Modifier.width(7.dp))
-                Image(
-                    painter = painterResource(id = R.drawable.graviton_labs_logo),
-                    contentDescription = "Graviton Labs",
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = "Graviton Labs",
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
-                    color = colors.onSurface
-                )
-            }
+            Spacer(Modifier.height(12.dp))
         }
     }
-}
-
-private fun requestQuickSettingsTile(context: Context) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    val sbm = context.getSystemService(StatusBarManager::class.java)
-    if (sbm == null) {
-        Toast.makeText(context, "Swipe down Quick Settings -> Edit to add tile", Toast.LENGTH_LONG).show()
-        return
-    }
-    runCatching {
-        sbm.requestAddTileService(
-            ComponentName(context, ReceiveTileService::class.java),
-            "Graviton Drop",
-            android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_launcher_foreground),
-            ContextCompat.getMainExecutor(context)
-        ) { resultCode ->
-            when (resultCode) {
-                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                    Toast.makeText(context, "Graviton Drop tile added!", Toast.LENGTH_SHORT).show()
-                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                    Toast.makeText(context, "Tile is already in your Quick Settings", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }.onFailure {
-        Toast.makeText(context, "Swipe down Quick Settings -> Edit to add tile", Toast.LENGTH_LONG).show()
-    }
-}
-
-private fun plural(count: Int, singular: String): String {
-    return if (count == 1) "1 $singular" else "$count ${singular}s"
-}
-
-private fun launchSupportEmail(context: Context, subject: String, body: String) {
-    val uri = Uri.parse(
-        "mailto:$SUPPORT_EMAIL?subject=${Uri.encode(subject)}&body=${Uri.encode(body)}"
-    )
-    val intent = Intent(Intent.ACTION_SENDTO, uri)
-    try {
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("Support Email", SUPPORT_EMAIL))
-        Toast.makeText(context, "No email app found. Copied $SUPPORT_EMAIL", Toast.LENGTH_LONG).show()
-    }
-}
-
-@Composable
-private fun StatusPill(
-    text: String,
-    accent: Color,
-    neutral: Boolean = false,
-    modifier: Modifier = Modifier
-) {
-    val colors = MaterialTheme.colorScheme
-    val bg = if (neutral) colors.background else accent.copy(alpha = 0.12f)
-    val border = if (neutral) colors.outline else accent.copy(alpha = 0.45f)
-    val fg = if (neutral) colors.onSurfaceVariant else accent
-
-    Text(
-        text = text,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 9.5.sp,
-        fontWeight = FontWeight.Bold,
-        color = fg,
-        maxLines = 1,
-        modifier = modifier
-            .background(bg, RoundedCornerShape(4.dp))
-            .border(1.dp, border, RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    )
 }
 
 @Composable
@@ -1212,65 +940,80 @@ private fun SettingsCard(
     icon: ImageVector,
     title: String,
     badgeText: String? = null,
-    badgeAccent: Color = MaterialTheme.colorScheme.primary,
-    badgeNeutral: Boolean = false,
+    badgePositive: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val cardShape = RoundedCornerShape(6.dp)
     Surface(
         color = colors.surface,
-        shape = cardShape,
+        shape = CraftShapes.Card,
         border = BorderStroke(1.dp, colors.outline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .background(colors.primary.copy(alpha = 0.12f), RoundedCornerShape(5.dp))
-                            .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(5.dp)),
+                            .size(34.dp)
+                            .background(colors.primary.copy(alpha = 0.12f), CraftShapes.Chip)
+                            .border(1.dp, colors.primary.copy(alpha = 0.28f), CraftShapes.Chip),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            tint = colors.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(17.dp))
                     }
-                    Text(
-                        text = title,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(title, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                 }
                 if (badgeText != null) {
-                    StatusPill(
+                    val accent = if (badgePositive) Color(0xFF16A34A) else colors.onSurfaceVariant
+                    Text(
                         text = badgeText,
-                        accent = badgeAccent,
-                        neutral = badgeNeutral,
-                        modifier = Modifier.padding(start = 8.dp)
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        color = accent,
+                        modifier = Modifier
+                            .background(if (badgePositive) accent.copy(alpha = 0.12f) else colors.background, CraftShapes.Pill)
+                            .border(1.dp, if (badgePositive) accent.copy(alpha = 0.45f) else colors.outline, CraftShapes.Pill)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             content()
         }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(subtitle, fontSize = 11.5.sp, color = colors.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.onPrimary,
+                checkedTrackColor = colors.primary
+            )
+        )
     }
 }

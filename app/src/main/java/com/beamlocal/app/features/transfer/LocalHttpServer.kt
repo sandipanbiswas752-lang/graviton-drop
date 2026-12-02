@@ -8,6 +8,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.beamlocal.app.core.AppRegistry
 import com.beamlocal.app.core.ChatRetention
+import com.beamlocal.app.core.PeerDevice
 import com.beamlocal.app.core.TransferProgress
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
@@ -16,9 +17,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URLEncoder
+import java.util.Locale
 
 class LocalHttpServer(
     private val context: Context,
@@ -45,11 +48,15 @@ class LocalHttpServer(
                 JSONObject()
                     .put("deviceId", AppRegistry.trustStore.deviceId.value)
                     .put("alias", AppRegistry.trustStore.deviceAlias.value)
-                    .put("port", AppRegistry.SERVER_PORT)
+                    .put("port", AppRegistry.SERVER_PORT),
+                closeConnection = true
             )
         }
 
-        // Authenticate via 4-digit PIN OR saved Trusted Peer token
+        if (method == Method.POST && uri == "/api/peer/connect") {
+            return handlePeerConnect(session)
+        }
+
         val suppliedPin = session.headers["x-beam-pin"] ?: session.parameters["pin"]?.firstOrNull()
         val peerId = session.headers["x-peer-id"]
         val peerToken = session.headers["x-peer-token"]
@@ -57,22 +64,18 @@ class LocalHttpServer(
         val isTrustedPeer = AppRegistry.trustStore.verifyIncomingTrust(peerId, peerToken)
 
         if (!isPinValid && !isTrustedPeer) {
-            return jsonResponse(Response.Status.UNAUTHORIZED, JSONObject().put("error", "Invalid PIN or untrusted peer"))
+            return jsonResponse(
+                Response.Status.UNAUTHORIZED,
+                JSONObject().put("error", "Invalid PIN or untrusted peer"),
+                closeConnection = true
+            )
         }
 
         return when {
-            method == Method.GET && uri == "/api/ping" -> {
-                jsonResponse(
-                    Response.Status.OK,
-                    JSONObject()
-                        .put("ok", true)
-                        .put("device", AppRegistry.trustStore.deviceAlias.value)
-                )
-            }
-
+            method == Method.GET && uri == "/api/ping" -> handlePing(session)
             method == Method.POST && uri == "/api/peer/pair" -> handlePeerPair(session)
             method == Method.POST && uri == "/api/peer/receive" -> handlePeerReceive(session)
-            method == Method.GET && uri == "/api/state" -> handleState()
+            method == Method.GET && uri == "/api/state" -> handleState(session)
             method == Method.POST && uri == "/api/chat" -> handleChatPost(session)
             method == Method.POST && uri == "/api/chat/new" -> handleNewChat(session)
             method == Method.POST && uri == "/api/chat/switch" -> handleSwitchChat(session)
@@ -86,6 +89,157 @@ class LocalHttpServer(
         }
     }
 
+    private fun resolveBrowserIdentity(session: IHTTPSession): Pair<String, String> {
+        val ua = session.headers["user-agent"].orEmpty()
+        val browserName = when {
+            ua.contains("Edg/", ignoreCase = true) -> "Edge"
+            ua.contains("OPR/", ignoreCase = true) || ua.contains("Opera", ignoreCase = true) -> "Opera"
+            ua.contains("Firefox/", ignoreCase = true) -> "Firefox"
+            ua.contains("Chrome/", ignoreCase = true) -> "Chrome"
+            ua.contains("Safari/", ignoreCase = true) -> "Safari"
+            else -> "Browser"
+        }
+        val osName = when {
+            ua.contains("Windows", ignoreCase = true) -> "Windows PC"
+            ua.contains("Macintosh", ignoreCase = true) || ua.contains("Mac OS", ignoreCase = true) -> "Mac"
+            ua.contains("CrOS", ignoreCase = true) -> "Chromebook"
+            ua.contains("Android", ignoreCase = true) -> "Android Browser"
+            ua.contains("iPhone", ignoreCase = true) || ua.contains("iPad", ignoreCase = true) -> "iOS Browser"
+            ua.contains("Linux", ignoreCase = true) -> "Linux PC"
+            else -> "PC"
+        }
+        // Pure ASCII separator prevents header encoding replacement characters
+        val fallbackName = "$browserName - $osName"
+        val rawClient = session.headers["x-client-name"]?.trim().orEmpty()
+        val sanitized = rawClient
+            .replace("\uFFFD", "-")
+            .replace("·", "-")
+            .replace(Regex("[^\\x20-\\x7E]"), "-")
+            .replace(Regex("\\s*-\\s*"), " - ")
+            .trim()
+        val clientName = sanitized.ifEmpty { fallbackName }.take(38)
+        val rawId = session.headers["x-client-id"]?.trim().orEmpty()
+        val remoteIp = session.remoteIpAddress ?: "lan"
+        val peerKey = if (rawId.isNotEmpty()) {
+            "web_$rawId"
+        } else {
+            "web_${(remoteIp + "_" + clientName).hashCode()}"
+        }
+        return peerKey to clientName
+    }
+
+    private fun ensureBrowserActiveChat(session: IHTTPSession, explicitChatId: String? = null): String {
+        val (peerKey, clientName) = resolveBrowserIdentity(session)
+        AppRegistry.markBrowserConnected(clientName)
+        if (!explicitChatId.isNullOrBlank() && AppRegistry.chatRelay.chats.value.any { it.id == explicitChatId }) {
+            if (AppRegistry.chatRelay.activeChatId.value != explicitChatId) {
+                AppRegistry.chatRelay.switchChat(explicitChatId)
+            }
+            return explicitChatId
+        }
+        val active = AppRegistry.chatRelay.activeChatSummary()
+        val shouldAutoSwitch = active == null ||
+            (active.peerKey != null && active.peerKey != peerKey) ||
+            (active.peerKey == null && active.title == "Main Chat")
+        return if (shouldAutoSwitch) {
+            AppRegistry.chatRelay.ensureDeviceChat(peerKey, clientName, "LAPTOP", autoSwitch = true).id
+        } else {
+            active.id
+        }
+    }
+
+    private fun handlePing(session: IHTTPSession): Response {
+        val (peerKey, clientName) = resolveBrowserIdentity(session)
+        AppRegistry.markBrowserConnected(clientName)
+        val chat = AppRegistry.chatRelay.ensureDeviceChat(
+            peerKey = peerKey,
+            displayName = clientName,
+            deviceType = "LAPTOP",
+            autoSwitch = true
+        )
+        return jsonResponse(
+            Response.Status.OK,
+            JSONObject()
+                .put("ok", true)
+                .put("device", AppRegistry.trustStore.deviceAlias.value)
+                .put("clientName", clientName)
+                .put("activeChatId", chat.id)
+        )
+    }
+
+    private fun handlePeerConnect(session: IHTTPSession): Response {
+        val body = readJsonBody(session) ?: JSONObject()
+        val senderId = body.optString("senderId", "").trim()
+        val senderAlias = body.optString("senderAlias", "Nearby Phone").trim().ifEmpty { "Nearby Phone" }
+        val senderPort = body.optInt("senderPort", AppRegistry.SERVER_PORT)
+        val advertisedIp = body.optString("senderIp", "").trim()
+        val remoteIp = advertisedIp.ifEmpty { session.remoteIpAddress ?: "" }
+
+        if (senderId.isEmpty()) {
+            return jsonResponse(
+                Response.Status.BAD_REQUEST,
+                JSONObject().put("error", "Missing senderId"),
+                closeConnection = true
+            )
+        }
+
+        val existing = AppRegistry.trustStore.findTrusted(senderId)
+        val mutualToken: String = if (existing != null) {
+            existing.token
+        } else {
+            val accepted = AppRegistry.awaitIncomingConnectionApproval(
+                senderId = senderId,
+                senderAlias = senderAlias,
+                senderIp = remoteIp,
+                senderPort = senderPort
+            )
+            if (!accepted) {
+                return jsonResponse(
+                    Response.Status.FORBIDDEN,
+                    JSONObject().put("ok", false).put("accepted", false).put("error", "Declined"),
+                    closeConnection = true
+                )
+            }
+            AppRegistry.trustStore.generateTrustToken().also { token ->
+                AppRegistry.trustStore.saveTrustedPeer(senderId, senderAlias, token)
+            }
+        }
+
+        AppRegistry.chatRelay.ensureDeviceChat(
+            peerKey = "phone_$senderId",
+            displayName = senderAlias,
+            deviceType = "PHONE",
+            autoSwitch = true
+        )
+
+        if (remoteIp.isNotEmpty() && !remoteIp.contains(":")) {
+            AppRegistry.udpBeacon.addManualPeer(
+                PeerDevice(
+                    deviceId = senderId,
+                    alias = senderAlias,
+                    ip = remoteIp,
+                    port = senderPort,
+                    lastSeenMs = System.currentTimeMillis(),
+                    isTrusted = true,
+                    isReady = true
+                )
+            )
+        }
+        AppRegistry.udpBeacon.refreshTrustBadges()
+        AppRegistry.udpBeacon.triggerBurst()
+
+        return jsonResponse(
+            Response.Status.OK,
+            JSONObject()
+                .put("ok", true)
+                .put("accepted", true)
+                .put("deviceId", AppRegistry.trustStore.deviceId.value)
+                .put("alias", AppRegistry.trustStore.deviceAlias.value)
+                .put("token", mutualToken),
+            closeConnection = true
+        )
+    }
+
     private fun handlePeerPair(session: IHTTPSession): Response {
         val body = readJsonBody(session) ?: JSONObject()
         val senderId = body.optString("senderId", "")
@@ -94,8 +248,10 @@ class LocalHttpServer(
 
         var issuedToken = ""
         if (wantTrust && senderId.isNotBlank()) {
-            issuedToken = AppRegistry.trustStore.generateTrustToken()
-            AppRegistry.trustStore.saveTrustedPeer(senderId, senderAlias, issuedToken)
+            issuedToken = AppRegistry.trustStore.findTrusted(senderId)?.token
+                ?: AppRegistry.trustStore.generateTrustToken().also {
+                    AppRegistry.trustStore.saveTrustedPeer(senderId, senderAlias, it)
+                }
             AppRegistry.udpBeacon.refreshTrustBadges()
         }
         return jsonResponse(
@@ -104,20 +260,27 @@ class LocalHttpServer(
                 .put("ok", true)
                 .put("deviceId", AppRegistry.trustStore.deviceId.value)
                 .put("alias", AppRegistry.trustStore.deviceAlias.value)
-                .put("token", issuedToken)
+                .put("token", issuedToken),
+            closeConnection = true
         )
     }
 
     private fun handlePeerReceive(session: IHTTPSession): Response {
         val contentLength = session.headers["content-length"]?.toLongOrNull() ?: -1L
         if (contentLength <= 0L) {
-            return jsonResponse(Response.Status.BAD_REQUEST, JSONObject().put("error", "Missing Content-Length"))
+            return jsonResponse(
+                Response.Status.BAD_REQUEST,
+                JSONObject().put("error", "Missing Content-Length"),
+                closeConnection = true
+            )
         }
 
         val rawName = session.parameters["name"]?.firstOrNull() ?: "peer_${System.currentTimeMillis()}.bin"
         val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(140)
         val mime = session.headers["content-type"] ?: "application/octet-stream"
-        val senderAlias = session.headers["x-sender-alias"] ?: "NEARBY PHONE"
+        val senderAlias = session.headers["x-sender-alias"]?.trim().orEmpty().ifEmpty { "Nearby Phone" }
+        val senderId = session.headers["x-peer-id"]?.trim().orEmpty()
+            .ifEmpty { session.headers["x-sender-id"]?.trim().orEmpty() }
         val fileIndex = session.headers["x-file-index"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val fileTotal = session.headers["x-file-total"]?.toIntOrNull()?.coerceAtLeast(fileIndex) ?: 1
 
@@ -131,7 +294,7 @@ class LocalHttpServer(
                 fileName = safeName,
                 currentIndex = fileIndex,
                 totalFiles = fileTotal,
-                progress = 0.05f,
+                progress = 0.04f,
                 speedMbps = 0f,
                 statusText = "Receiving from $senderAlias...",
                 isReceiving = true
@@ -145,7 +308,7 @@ class LocalHttpServer(
                     lastEmitMs = nowMs
                     val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
                     lastMbps = ((receivedBytes / 1_048_576.0) / elapsedSec).toFloat()
-                    val pct = (receivedBytes.toFloat() / contentLength).coerceIn(0f, 1f)
+                    val pct = (receivedBytes.toFloat() / contentLength).coerceIn(0f, 0.99f)
                     AppRegistry.updateTransferProgress(
                         TransferProgress(
                             isActive = true,
@@ -160,31 +323,67 @@ class LocalHttpServer(
                     )
                 }
             }
-            val rec = AppRegistry.recordReceivedFile(safeName, contentLength, savedPath, mime, savedUri)
+            val rec = AppRegistry.recordReceivedFile(
+                name = safeName,
+                sizeBytes = contentLength,
+                savedLocation = savedPath,
+                mimeType = mime,
+                uri = savedUri,
+                senderAlias = senderAlias
+            )
+            val peerKey = if (senderId.isNotEmpty()) {
+                "phone_$senderId"
+            } else {
+                "phone_${senderAlias.lowercase(Locale.US)}"
+            }
+            val peerChat = AppRegistry.chatRelay.ensureDeviceChat(
+                peerKey = peerKey,
+                displayName = senderAlias,
+                deviceType = "PHONE",
+                autoSwitch = true
+            )
             AppRegistry.chatRelay.addMessage(
-                sender = senderAlias.uppercase(),
+                sender = senderAlias.uppercase(Locale.US),
                 rawText = "$safeName (${AppRegistry.formatBytes(contentLength)})",
                 fileId = rec.id,
                 fileName = safeName,
-                mimeType = mime
+                mimeType = mime,
+                senderType = "PHONE",
+                targetChatId = peerChat.id
             )
             AppRegistry.finishReceiveProgress(safeName, fileIndex, fileTotal, lastMbps)
             jsonResponse(
                 Response.Status.OK,
-                JSONObject().put("ok", true).put("name", safeName).put("saved", savedPath)
+                JSONObject().put("ok", true).put("name", safeName).put("saved", savedPath),
+                closeConnection = true
             )
         } catch (e: Exception) {
             if (AppRegistry.transferProgress.value.isReceiving) {
                 AppRegistry.updateTransferProgress(TransferProgress(isActive = false))
             }
-            jsonResponse(Response.Status.INTERNAL_ERROR, JSONObject().put("error", e.message ?: "Write failed"))
+            jsonResponse(
+                Response.Status.INTERNAL_ERROR,
+                JSONObject().put("error", e.message ?: "Write failed"),
+                closeConnection = true
+            )
         }
     }
 
-    private fun handleState(): Response {
+    private fun handleState(session: IHTTPSession): Response {
+        val (_, clientName) = resolveBrowserIdentity(session)
+        AppRegistry.markBrowserConnected(clientName)
+
+        val activeSummary = AppRegistry.chatRelay.activeChatSummary()
         val chatsArr = JSONArray()
         AppRegistry.chatRelay.chats.value.forEach { c ->
-            chatsArr.put(JSONObject().put("id", c.id).put("title", c.title).put("updatedAt", c.updatedAt))
+            chatsArr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("title", c.title)
+                    .put("updatedAt", c.updatedAt)
+                    .put("peerKey", c.peerKey ?: "")
+                    .put("deviceType", c.deviceType)
+            )
         }
 
         val msgArray = JSONArray()
@@ -193,6 +392,7 @@ class LocalHttpServer(
                 JSONObject()
                     .put("id", m.id)
                     .put("sender", m.sender)
+                    .put("senderType", m.senderType)
                     .put("text", m.text)
                     .put("timestamp", m.timestamp)
                     .put("epochMs", m.epochMs)
@@ -216,12 +416,15 @@ class LocalHttpServer(
                     .put("size", r.sizeBytes)
                     .put("saved", r.savedLocation)
                     .put("timestamp", r.timestamp)
+                    .put("senderAlias", r.senderAlias)
             )
         }
 
         val payload = JSONObject()
             .put("device", AppRegistry.trustStore.deviceAlias.value)
             .put("activeChatId", AppRegistry.chatRelay.activeChatId.value)
+            .put("activeChatTitle", activeSummary?.title ?: "Main Chat")
+            .put("activeChatDeviceType", activeSummary?.deviceType ?: "GENERAL")
             .put("retention", AppRegistry.chatRelay.retention.value.name)
             .put("chats", chatsArr)
             .put("messages", msgArray)
@@ -234,7 +437,14 @@ class LocalHttpServer(
     private fun handleChatPost(session: IHTTPSession): Response {
         val body = readJsonBody(session, maxBytes = 2_000_000L)
             ?: return jsonResponse(Response.Status.BAD_REQUEST, JSONObject().put("error", "Invalid or oversized payload"))
-        AppRegistry.chatRelay.addMessage("LAPTOP", body.optString("text", ""))
+        val explicitChat = body.optString("chatId", "").ifBlank { session.headers["x-chat-id"] }
+        val targetChatId = ensureBrowserActiveChat(session, explicitChat)
+        AppRegistry.chatRelay.addMessage(
+            sender = "LAPTOP",
+            rawText = body.optString("text", ""),
+            senderType = "LAPTOP",
+            targetChatId = targetChatId
+        )
         return jsonResponse(Response.Status.OK, JSONObject().put("ok", true))
     }
 
@@ -280,6 +490,9 @@ class LocalHttpServer(
         val rawName = session.parameters["name"]?.firstOrNull() ?: "drop_${System.currentTimeMillis()}.bin"
         val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(140)
         val mime = session.headers["content-type"] ?: "application/octet-stream"
+        val explicitChat = session.headers["x-chat-id"] ?: session.parameters["chatId"]?.firstOrNull()
+        val (_, clientName) = resolveBrowserIdentity(session)
+        AppRegistry.markBrowserConnected(clientName)
         val startNs = System.nanoTime()
         var lastEmitMs = 0L
         var lastMbps = 0f
@@ -290,9 +503,9 @@ class LocalHttpServer(
                 fileName = safeName,
                 currentIndex = 1,
                 totalFiles = 1,
-                progress = 0.05f,
+                progress = 0.04f,
                 speedMbps = 0f,
-                statusText = "Receiving from Laptop...",
+                statusText = "Receiving from $clientName...",
                 isReceiving = true
             )
         )
@@ -304,7 +517,7 @@ class LocalHttpServer(
                     lastEmitMs = nowMs
                     val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
                     lastMbps = ((receivedBytes / 1_048_576.0) / elapsedSec).toFloat()
-                    val pct = (receivedBytes.toFloat() / contentLength).coerceIn(0f, 1f)
+                    val pct = (receivedBytes.toFloat() / contentLength).coerceIn(0f, 0.99f)
                     AppRegistry.updateTransferProgress(
                         TransferProgress(
                             isActive = true,
@@ -313,19 +526,29 @@ class LocalHttpServer(
                             totalFiles = 1,
                             progress = pct,
                             speedMbps = lastMbps,
-                            statusText = "Receiving from Laptop...",
+                            statusText = "Receiving from $clientName...",
                             isReceiving = true
                         )
                     )
                 }
             }
-            val rec = AppRegistry.recordReceivedFile(safeName, contentLength, savedPath, mime, savedUri)
+            val rec = AppRegistry.recordReceivedFile(
+                name = safeName,
+                sizeBytes = contentLength,
+                savedLocation = savedPath,
+                mimeType = mime,
+                uri = savedUri,
+                senderAlias = clientName
+            )
+            val targetChatId = ensureBrowserActiveChat(session, explicitChat)
             AppRegistry.chatRelay.addMessage(
                 sender = "LAPTOP",
                 rawText = "$safeName (${AppRegistry.formatBytes(contentLength)})",
                 fileId = rec.id,
                 fileName = safeName,
-                mimeType = mime
+                mimeType = mime,
+                senderType = "LAPTOP",
+                targetChatId = targetChatId
             )
             AppRegistry.finishReceiveProgress(safeName, 1, 1, lastMbps)
             jsonResponse(Response.Status.OK, JSONObject().put("ok", true).put("name", safeName).put("saved", savedPath))
@@ -430,14 +653,19 @@ class LocalHttpServer(
             val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("MediaStore insert failed")
 
-            resolver.openOutputStream(itemUri)?.use { out ->
-                copyExact(input, out, contentLength, onBytesCopied)
-            } ?: throw IllegalStateException("Cannot open output stream")
+            try {
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    copyExact(input, out, contentLength, onBytesCopied)
+                } ?: throw IllegalStateException("Cannot open output stream")
 
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(itemUri, values, null, null)
-            return "Downloads/GravitonDrop/$fileName" to itemUri
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(itemUri, values, null, null)
+                return "Downloads/GravitonDrop/$fileName" to itemUri
+            } catch (e: Exception) {
+                runCatching { resolver.delete(itemUri, null, null) }
+                throw e
+            }
         } else {
             @Suppress("DEPRECATION")
             val dir = File(
@@ -446,10 +674,15 @@ class LocalHttpServer(
             )
             if (!dir.exists()) dir.mkdirs()
             val outFile = File(dir, fileName)
-            FileOutputStream(outFile).use { out ->
-                copyExact(input, out, contentLength, onBytesCopied)
+            try {
+                FileOutputStream(outFile).use { out ->
+                    copyExact(input, out, contentLength, onBytesCopied)
+                }
+                return "Downloads/GravitonDrop/$fileName" to Uri.fromFile(outFile)
+            } catch (e: Exception) {
+                runCatching { outFile.delete() }
+                throw e
             }
-            return "Downloads/GravitonDrop/$fileName" to Uri.fromFile(outFile)
         }
     }
 
@@ -485,17 +718,26 @@ class LocalHttpServer(
             onBytesCopied?.invoke(copied)
         }
         output.flush()
+        if (remaining > 0L) {
+            throw IOException("Incomplete stream ($copied / $totalBytes bytes)")
+        }
     }
 
-    private fun jsonResponse(status: Response.Status, json: JSONObject): Response {
-        return withCors(newFixedLengthResponse(status, "application/json; charset=utf-8", json.toString()))
+    private fun jsonResponse(
+        status: Response.Status,
+        json: JSONObject,
+        closeConnection: Boolean = false
+    ): Response {
+        val resp = withCors(newFixedLengthResponse(status, "application/json; charset=utf-8", json.toString()))
+        if (closeConnection) resp.addHeader("Connection", "close")
+        return resp
     }
 
     private fun withCors(response: Response): Response {
         response.addHeader("Access-Control-Allow-Origin", "*")
         response.addHeader(
             "Access-Control-Allow-Headers",
-            "Content-Type, X-Beam-Pin, X-Peer-Id, X-Peer-Token, X-Sender-Alias, X-File-Index, X-File-Total, Range"
+            "Content-Type, X-Beam-Pin, X-Peer-Id, X-Peer-Token, X-Sender-Id, X-Sender-Alias, X-Client-Id, X-Client-Name, X-Chat-Id, X-File-Index, X-File-Total, Range"
         )
         response.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         return response

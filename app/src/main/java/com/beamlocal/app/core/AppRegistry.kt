@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import com.beamlocal.app.features.discovery.QrPairing
 import com.beamlocal.app.features.discovery.TrustStore
 import com.beamlocal.app.features.discovery.UdpBeacon
+import com.beamlocal.app.features.transfer.ChatBackupManager
 import com.beamlocal.app.features.transfer.ChatExporter
 import com.beamlocal.app.features.transfer.ChatRelay
 import com.beamlocal.app.features.transfer.ChunkedSender
@@ -33,11 +34,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
-import com.beamlocal.app.features.transfer.ChatBackupManager
 
 object AppRegistry {
     const val SERVER_PORT = 8080
+    private const val SERVER_READ_TIMEOUT_MS = 30_000
 
     val trustStore = TrustStore()
     val udpBeacon = UdpBeacon(trustStore)
@@ -55,22 +59,32 @@ object AppRegistry {
     private val _receivedFiles = MutableStateFlow<List<ReceivedFileItem>>(emptyList())
     val receivedFiles: StateFlow<List<ReceivedFileItem>> = _receivedFiles.asStateFlow()
 
+    private val _sentFiles = MutableStateFlow<List<SentFileItem>>(emptyList())
+    val sentFiles: StateFlow<List<SentFileItem>> = _sentFiles.asStateFlow()
+
     private val _transferProgress = MutableStateFlow(TransferProgress())
     val transferProgress: StateFlow<TransferProgress> = _transferProgress.asStateFlow()
 
     private val _pendingSendFiles = MutableStateFlow<List<IndexedFile>>(emptyList())
     val pendingSendFiles: StateFlow<List<IndexedFile>> = _pendingSendFiles.asStateFlow()
 
+    private val _incomingRequest = MutableStateFlow<IncomingConnectionRequest?>(null)
+    val incomingRequest: StateFlow<IncomingConnectionRequest?> = _incomingRequest.asStateFlow()
+
+    private val requestLock = Any()
+    private var pendingLatch: CountDownLatch? = null
+    private val pendingApproved = AtomicBoolean(false)
+
     private var httpServer: LocalHttpServer? = null
     private var activeIp: String = ""
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
     fun init(context: Context) {
-    val app = context.applicationContext
-    trustStore.init(app)
-    chatRelay.init(app)
-    ChatBackupManager.init(app, chatRelay)
-}
+        val app = context.applicationContext
+        trustStore.init(app)
+        chatRelay.init(app)
+        ChatBackupManager.init(app, chatRelay)
+    }
 
     fun startPcLink(context: Context) {
         val intent = Intent(context, TransferService::class.java).setAction(TransferService.ACTION_START)
@@ -87,8 +101,74 @@ object AppRegistry {
         udpBeacon.start(context.applicationContext, SERVER_PORT)
     }
 
+    fun ensurePhoneShareReady(context: Context): Boolean {
+        init(context)
+        val app = context.applicationContext
+        udpBeacon.start(app, SERVER_PORT)
+        val hasLan = detectLocalIpv4() != null
+        if (hasLan && !_serverState.value.isRunning) {
+            runCatching { startPcLink(app) }
+        } else if (hasLan) {
+            udpBeacon.triggerBurst()
+        }
+        return hasLan
+    }
+
+    fun hasLocalLanIp(): Boolean = detectLocalIpv4() != null
+
     fun setPendingSendFiles(files: List<IndexedFile>) {
         _pendingSendFiles.value = files
+    }
+
+    fun markBrowserConnected(clientName: String) {
+        val cur = _serverState.value
+        if (cur.isRunning && clientName.isNotBlank() && cur.connectedClient != clientName) {
+            _serverState.value = cur.copy(connectedClient = clientName)
+        }
+    }
+
+    fun awaitIncomingConnectionApproval(
+        senderId: String,
+        senderAlias: String,
+        senderIp: String,
+        senderPort: Int
+    ): Boolean {
+        val latch: CountDownLatch
+        val req = IncomingConnectionRequest(
+            requestId = UUID.randomUUID().toString().take(8),
+            senderId = senderId,
+            senderAlias = senderAlias.ifBlank { "Nearby Phone" },
+            senderIp = senderIp,
+            senderPort = senderPort
+        )
+        synchronized(requestLock) {
+            pendingApproved.set(false)
+            pendingLatch?.countDown()
+            latch = CountDownLatch(1)
+            pendingLatch = latch
+            _incomingRequest.value = req
+        }
+
+        val completed = runCatching { latch.await(35L, TimeUnit.SECONDS) }.getOrDefault(false)
+        val accepted = completed && pendingApproved.get()
+
+        synchronized(requestLock) {
+            if (_incomingRequest.value?.requestId == req.requestId) {
+                _incomingRequest.value = null
+            }
+            if (pendingLatch === latch) {
+                pendingLatch = null
+            }
+        }
+        return accepted
+    }
+
+    fun respondToIncomingRequest(accepted: Boolean) {
+        synchronized(requestLock) {
+            pendingApproved.set(accepted)
+            _incomingRequest.value = null
+            pendingLatch?.countDown()
+        }
     }
 
     fun updateTransferProgress(progress: TransferProgress) {
@@ -99,7 +179,6 @@ object AppRegistry {
         _transferProgress.value = progress
     }
 
-    // Holds 100% RECEIVING briefly so even tiny fast files confirm visibly and multi-file batches don't flicker
     fun finishReceiveProgress(
         fileName: String,
         currentIndex: Int,
@@ -118,7 +197,7 @@ object AppRegistry {
             isReceiving = true
         )
         receiveHideJob = transferScope.launch {
-            delay(650L)
+            delay(700L)
             if (_transferProgress.value.isReceiving) {
                 _transferProgress.value = TransferProgress(isActive = false)
             }
@@ -133,9 +212,9 @@ object AppRegistry {
     ) {
         if (files.isEmpty()) return
         val appCtx = context.applicationContext
-        // Use the freshest discovered IP/port for this peer if available
         val freshPeer = udpBeacon.peers.value.firstOrNull { it.deviceId == peer.deviceId } ?: peer
         ChunkedSender.cancelled = false
+
         transferScope.launch {
             updateTransferProgress(
                 TransferProgress(
@@ -143,7 +222,7 @@ object AppRegistry {
                     fileName = files.first().name,
                     currentIndex = 1,
                     totalFiles = files.size,
-                    progress = 0f,
+                    progress = 0.02f,
                     speedMbps = 0f,
                     statusText = "Connecting to ${freshPeer.alias}...",
                     isReceiving = false
@@ -170,7 +249,7 @@ object AppRegistry {
                         isReceiving = false
                     )
                 )
-                delay(500L)
+                delay(650L)
             }
             updateTransferProgress(TransferProgress(isActive = false))
             withContext(Dispatchers.Main) {
@@ -219,7 +298,7 @@ object AppRegistry {
         if (ip == null) {
             _serverState.value = ServerState(
                 isRunning = false,
-                statusNote = "Turn on Wi-Fi or Mobile Hotspot first (4G/5G alone cannot transfer locally)"
+                statusNote = "Connect to Wi-Fi or turn on Mobile Hotspot (0 KB mobile data)"
             )
             return false
         }
@@ -227,14 +306,15 @@ object AppRegistry {
         val pin = Random.nextInt(1000, 10000).toString()
         return try {
             val server = LocalHttpServer(context.applicationContext, SERVER_PORT, pin)
-            server.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            server.start(SERVER_READ_TIMEOUT_MS, false)
             httpServer = server
             activeIp = ip
             _serverState.value = ServerState(
                 isRunning = true,
                 url = "http://$ip:$SERVER_PORT",
                 pin = pin,
-                statusNote = "Local server active (0 KB mobile data)"
+                statusNote = "Local server active (0 KB mobile data)",
+                connectedClient = ""
             )
             udpBeacon.start(context.applicationContext, SERVER_PORT)
             udpBeacon.triggerBurst()
@@ -250,10 +330,11 @@ object AppRegistry {
 
     @Synchronized
     fun stopServerInternal() {
+        respondToIncomingRequest(false)
         httpServer?.stop()
         httpServer = null
         activeIp = ""
-        _serverState.value = ServerState(isRunning = false, statusNote = "Offline")
+        _serverState.value = ServerState(isRunning = false, statusNote = "Offline", connectedClient = "")
         udpBeacon.stop()
     }
 
@@ -274,7 +355,8 @@ object AppRegistry {
                 rawText = "${item.name} (${formatBytes(item.sizeBytes)})",
                 fileId = item.id,
                 fileName = item.name,
-                mimeType = item.mimeType
+                mimeType = item.mimeType,
+                senderType = "SELF"
             )
         }
     }
@@ -310,7 +392,8 @@ object AppRegistry {
                     rawText = "${item.name} (${formatBytes(item.sizeBytes)})",
                     fileId = item.id,
                     fileName = item.name,
-                    mimeType = item.mimeType
+                    mimeType = item.mimeType,
+                    senderType = "SELF"
                 )
             }
         }
@@ -348,7 +431,8 @@ object AppRegistry {
             rawText = "$label: ${file.name} (${formatBytes(file.length())})",
             fileId = item.id,
             fileName = item.name,
-            mimeType = item.mimeType
+            mimeType = item.mimeType,
+            senderType = "SELF"
         )
     }
 
@@ -386,13 +470,22 @@ object AppRegistry {
 
     fun findAnyFile(id: String): SharedFileItem? {
         _sharedFiles.value.firstOrNull { it.id == id }?.let { return it }
-        val recv = _receivedFiles.value.firstOrNull { it.id == id && it.uri != null } ?: return null
+        _receivedFiles.value.firstOrNull { it.id == id && it.uri != null }?.let { recv ->
+            return SharedFileItem(
+                id = recv.id,
+                name = recv.name,
+                sizeBytes = recv.sizeBytes,
+                mimeType = recv.mimeType,
+                uri = recv.uri!!
+            )
+        }
+        val sent = _sentFiles.value.firstOrNull { it.id == id } ?: return null
         return SharedFileItem(
-            id = recv.id,
-            name = recv.name,
-            sizeBytes = recv.sizeBytes,
-            mimeType = recv.mimeType,
-            uri = recv.uri!!
+            id = sent.id,
+            name = sent.name,
+            sizeBytes = sent.sizeBytes,
+            mimeType = sent.mimeType,
+            uri = sent.uri
         )
     }
 
@@ -402,7 +495,8 @@ object AppRegistry {
         sizeBytes: Long,
         savedLocation: String,
         mimeType: String,
-        uri: Uri?
+        uri: Uri?,
+        senderAlias: String = ""
     ): ReceivedFileItem {
         val item = ReceivedFileItem(
             id = UUID.randomUUID().toString().take(8),
@@ -411,9 +505,42 @@ object AppRegistry {
             savedLocation = savedLocation,
             timestamp = timeFormat.format(Date()),
             mimeType = mimeType,
-            uri = uri
+            uri = uri,
+            senderAlias = senderAlias
         )
         _receivedFiles.value = (listOf(item) + _receivedFiles.value).take(50)
+        return item
+    }
+
+    @Synchronized
+    fun recordSentFile(file: IndexedFile, peer: PeerDevice): SentFileItem {
+        val item = SentFileItem(
+            id = UUID.randomUUID().toString().take(8),
+            name = file.name,
+            sizeBytes = file.sizeBytes,
+            peerAlias = peer.alias,
+            peerDeviceId = peer.deviceId,
+            timestamp = timeFormat.format(Date()),
+            mimeType = file.mimeType,
+            uri = file.uri
+        )
+        _sentFiles.value = (listOf(item) + _sentFiles.value).take(50)
+
+        val chat = chatRelay.ensureDeviceChat(
+            peerKey = "phone_${peer.deviceId}",
+            displayName = peer.alias,
+            deviceType = "PHONE",
+            autoSwitch = true
+        )
+        chatRelay.addMessage(
+            sender = "PHONE",
+            rawText = "${file.name} (${formatBytes(file.sizeBytes)})",
+            fileId = item.id,
+            fileName = file.name,
+            mimeType = file.mimeType,
+            senderType = "SELF",
+            targetChatId = chat.id
+        )
         return item
     }
 
@@ -438,7 +565,8 @@ object AppRegistry {
             val isWifiOrHotspot = name.startsWith("wlan") ||
                 name.startsWith("swlan") ||
                 name.startsWith("ap") ||
-                name.startsWith("softap")
+                name.startsWith("softap") ||
+                name.startsWith("p2p")
 
             for (addr in intf.inetAddresses) {
                 if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {

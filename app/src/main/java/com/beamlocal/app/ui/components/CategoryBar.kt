@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beamlocal.app.core.FileCategory
 import com.beamlocal.app.core.SortMode
+import com.beamlocal.app.ui.theme.CraftShapes
 import com.beamlocal.app.ui.theme.tactileClickable
 
 @Composable
@@ -39,26 +39,25 @@ fun CategoryBar(
     onCycleSort: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val sharp = RoundedCornerShape(4.dp)
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Primary category tabs with smooth color morph + crisp tactile press
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Capsule primary category pills
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             items(FileCategory.entries) { cat ->
                 val active = cat == selectedCategory
                 val bg by animateColorAsState(
                     targetValue = if (active) colors.primary else colors.surface,
-                    animationSpec = tween(180),
+                    animationSpec = tween(190),
                     label = "catBg"
                 )
                 val border by animateColorAsState(
                     targetValue = if (active) colors.primary else colors.outline,
-                    animationSpec = tween(180),
+                    animationSpec = tween(190),
                     label = "catBorder"
                 )
                 val fg by animateColorAsState(
                     targetValue = if (active) colors.onPrimary else colors.onSurface,
-                    animationSpec = tween(180),
+                    animationSpec = tween(190),
                     label = "catFg"
                 )
 
@@ -69,17 +68,17 @@ fun CategoryBar(
                     fontWeight = FontWeight.Bold,
                     color = fg,
                     modifier = Modifier
-                        .tactileClickable(pressedScale = 0.94f) { onSelectCategory(cat) }
-                        .background(bg, sharp)
-                        .border(1.dp, border, sharp)
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                        .tactileClickable(pressedScale = 0.93f) { onSelectCategory(cat) }
+                        .background(bg, CraftShapes.Pill)
+                        .border(1.dp, border, CraftShapes.Pill)
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
                 )
             }
         }
 
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(8.dp))
 
-        // Sub-filter pills + Sort selector
+        // Capsule sub-filter pills + Sort selector
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -87,23 +86,23 @@ fun CategoryBar(
         ) {
             LazyRow(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(subFilters) { filter ->
                     val active = filter == selectedSubFilter
                     val bg by animateColorAsState(
-                        targetValue = if (active) colors.primary.copy(alpha = 0.10f) else colors.background,
-                        animationSpec = tween(160),
+                        targetValue = if (active) colors.primary.copy(alpha = 0.12f) else colors.background,
+                        animationSpec = tween(170),
                         label = "subBg"
                     )
                     val border by animateColorAsState(
                         targetValue = if (active) colors.primary else colors.outline,
-                        animationSpec = tween(160),
+                        animationSpec = tween(170),
                         label = "subBorder"
                     )
                     val fg by animateColorAsState(
                         targetValue = if (active) colors.primary else colors.onSurfaceVariant,
-                        animationSpec = tween(160),
+                        animationSpec = tween(170),
                         label = "subFg"
                     )
 
@@ -114,10 +113,10 @@ fun CategoryBar(
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                         color = fg,
                         modifier = Modifier
-                            .tactileClickable(pressedScale = 0.94f) { onSelectSubFilter(filter) }
-                            .background(bg, sharp)
-                            .border(1.dp, border, sharp)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .tactileClickable(pressedScale = 0.93f) { onSelectSubFilter(filter) }
+                            .background(bg, CraftShapes.Pill)
+                            .border(1.dp, border, CraftShapes.Pill)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -130,10 +129,10 @@ fun CategoryBar(
                 color = colors.onSurface,
                 modifier = Modifier
                     .padding(start = 8.dp)
-                    .tactileClickable(pressedScale = 0.94f, onClick = onCycleSort)
-                    .background(colors.surfaceVariant, sharp)
-                    .border(1.dp, colors.outline, sharp)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .tactileClickable(pressedScale = 0.93f, onClick = onCycleSort)
+                    .background(colors.surfaceVariant, CraftShapes.Pill)
+                    .border(1.dp, colors.outline, CraftShapes.Pill)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
     }

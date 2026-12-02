@@ -3,21 +3,13 @@ package com.beamlocal.app.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,22 +21,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,10 +45,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,9 +56,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -74,6 +67,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.beamlocal.app.core.AppRegistry
 import com.beamlocal.app.core.FileCategory
 import com.beamlocal.app.core.IndexedFile
@@ -86,9 +82,10 @@ import com.beamlocal.app.features.indexer.MediaIndexer
 import com.beamlocal.app.ui.components.CategoryBar
 import com.beamlocal.app.ui.components.CraftIcons
 import com.beamlocal.app.ui.components.FileThumbnailBox
-import com.beamlocal.app.ui.components.QuickImagePreviewDialog
+import com.beamlocal.app.ui.components.QuickFilePreviewDialog
 import com.beamlocal.app.ui.components.openFileExternal
 import com.beamlocal.app.ui.components.shareFilesExternally
+import com.beamlocal.app.ui.theme.CraftShapes
 import com.beamlocal.app.ui.theme.GravitonTitle
 import com.beamlocal.app.ui.theme.confirmHaptic
 import com.beamlocal.app.ui.theme.tactileClickable
@@ -96,16 +93,13 @@ import com.beamlocal.app.ui.theme.tickHaptic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun PickerScreen(
     initialCategory: FileCategory = FileCategory.DOCS,
     categoryNonce: Int = 0,
     directTargetPeer: PeerDevice? = null,
-    onOpenDrawer: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     onSendToRadar: () -> Unit,
     onSendToPcLink: () -> Unit,
     onCancelDirectTarget: () -> Unit = {},
@@ -113,38 +107,28 @@ fun PickerScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val lifecycleOwner = context as? LifecycleOwner
     val scope = rememberCoroutineScope()
-    var preparingShare by remember { mutableStateOf(false) }
-    var category by remember { mutableStateOf(initialCategory) }
-    var subFilter by remember { mutableStateOf("All") }
+
+    var selectedCategory by remember { mutableStateOf(initialCategory) }
+    var selectedSubFilter by remember { mutableStateOf("All") }
     var sortMode by remember { mutableStateOf(SortMode.DATE) }
-    var gridMode by remember { mutableStateOf(true) }
+    var gridView by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
     var files by remember { mutableStateOf<List<IndexedFile>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    val selectedMap = remember { mutableStateMapOf<String, IndexedFile>() }
+    var hasMediaPerm by remember { mutableStateOf(PermissionHelper.hasMediaPermissions(context)) }
+    var hasAllFiles by remember { mutableStateOf(PermissionHelper.hasAllFilesAccess(context)) }
     var previewFile by remember { mutableStateOf<IndexedFile?>(null) }
 
-    var lastSelectedCount by remember { mutableIntStateOf(0) }
-    var lastSelectedBytes by remember { mutableLongStateOf(0L) }
-    if (selectedMap.isNotEmpty()) {
-        lastSelectedCount = selectedMap.size
-        lastSelectedBytes = selectedMap.values.sumOf { it.sizeBytes }
-    }
-    var lastDirectAlias by remember { mutableStateOf("") }
-    if (directTargetPeer != null) {
-        lastDirectAlias = directTargetPeer.alias
-    }
+    val selectedMap = remember { mutableStateMapOf<String, IndexedFile>() }
 
     LaunchedEffect(initialCategory, categoryNonce) {
-        category = initialCategory
-        subFilter = "All"
+        selectedCategory = initialCategory
+        selectedSubFilter = "All"
     }
-
-    var hasAllFiles by remember { mutableStateOf(PermissionHelper.hasAllFilesAccess(context)) }
-    var hasMediaPerm by remember { mutableStateOf(PermissionHelper.hasMediaPermissions(context)) }
 
     val mediaPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -160,57 +144,84 @@ fun PickerScreen(
         reloadNonce++
     }
 
-    val subFilters = when (category) {
-        FileCategory.DOCS -> DocumentScanner.docFilters
-        FileCategory.PHOTOS -> MediaIndexer.photoFilters
-        FileCategory.AUDIO -> MediaIndexer.audioFilters
-        else -> listOf("All")
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowMedia = PermissionHelper.hasMediaPermissions(context)
+                val nowAll = PermissionHelper.hasAllFilesAccess(context)
+                if (nowMedia != hasMediaPerm || nowAll != hasAllFiles) {
+                    hasMediaPerm = nowMedia
+                    hasAllFiles = nowAll
+                    reloadNonce++
+                }
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
 
-    val supportsGrid = category == FileCategory.PHOTOS || category == FileCategory.VIDEOS
+    val subFilters = remember(selectedCategory) {
+        when (selectedCategory) {
+            FileCategory.DOCS -> DocumentScanner.docFilters
+            FileCategory.PHOTOS -> MediaIndexer.photoFilters
+            FileCategory.AUDIO -> MediaIndexer.audioFilters
+            FileCategory.VIDEOS -> listOf("All")
+            FileCategory.APPS -> listOf("All")
+        }
+    }
 
-    LaunchedEffect(category, subFilter, sortMode, reloadNonce) {
+    LaunchedEffect(selectedCategory, selectedSubFilter, sortMode, reloadNonce) {
         loading = true
         files = withContext(Dispatchers.IO) {
-            when (category) {
-                FileCategory.DOCS -> DocumentScanner.scanDocuments(context, subFilter, sortMode)
-                FileCategory.PHOTOS -> MediaIndexer.queryImages(context, subFilter, sortMode)
+            when (selectedCategory) {
+                FileCategory.DOCS -> DocumentScanner.scanDocuments(context, selectedSubFilter, sortMode)
+                FileCategory.PHOTOS -> MediaIndexer.queryImages(context, selectedSubFilter, sortMode)
                 FileCategory.VIDEOS -> MediaIndexer.queryVideos(context, sortMode)
-                FileCategory.AUDIO -> MediaIndexer.queryAudio(context, subFilter, sortMode)
+                FileCategory.AUDIO -> MediaIndexer.queryAudio(context, selectedSubFilter, sortMode)
                 FileCategory.APPS -> ApkReader.listInstalledApps(context, sortMode)
             }
         }
         loading = false
     }
 
-    val filteredFiles = remember(files, searchQuery) {
+    val displayed = remember(files, searchQuery) {
         if (searchQuery.isBlank()) files
         else files.filter {
-            it.name.contains(searchQuery, true) || it.bucket.contains(searchQuery, true)
+            it.name.contains(searchQuery, ignoreCase = true) ||
+                it.bucket.contains(searchQuery, ignoreCase = true)
         }
     }
 
-    val allFilteredSelected = filteredFiles.isNotEmpty() && filteredFiles.all { selectedMap.containsKey(it.id) }
-    val dateFmt = remember { SimpleDateFormat("dd MMM yy", Locale.getDefault()) }
+    fun toggleSelect(item: IndexedFile) {
+        view.tickHaptic()
+        if (selectedMap.containsKey(item.id)) {
+            selectedMap.remove(item.id)
+        } else {
+            selectedMap[item.id] = item
+        }
+    }
+
+    fun openPreview(item: IndexedFile) {
+        view.tickHaptic()
+        if (item.category == FileCategory.VIDEOS || item.mimeType.startsWith("video/")) {
+            openFileExternal(context, item.uri, item.mimeType)
+        } else {
+            previewFile = item
+        }
+    }
+
     val colors = MaterialTheme.colorScheme
-    val sharp = RoundedCornerShape(4.dp)
+    val isVisualCategory = selectedCategory == FileCategory.PHOTOS || selectedCategory == FileCategory.VIDEOS
 
     previewFile?.let { item ->
-        QuickImagePreviewDialog(
+        QuickFilePreviewDialog(
             fileName = item.name,
             uri = item.uri,
             mimeType = item.mimeType,
+            sizeBytes = item.sizeBytes,
+            bucket = item.bucket,
             onDismiss = { previewFile = null }
         )
-    }
-
-    fun handlePreviewTap(item: IndexedFile) {
-        view.tickHaptic()
-        if (item.mimeType.startsWith("image/")) {
-            previewFile = item
-        } else {
-            openFileExternal(context, item.uri, item.mimeType)
-        }
     }
 
     Scaffold(containerColor = colors.background) { innerPadding ->
@@ -218,8 +229,11 @@ fun PickerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
+            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -228,10 +242,10 @@ fun PickerScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         modifier = Modifier
-                            .tactileClickable(pressedScale = 0.92f, onClick = onOpenDrawer)
-                            .background(colors.surface, sharp)
-                            .border(1.dp, colors.outline, sharp)
-                            .padding(7.dp)
+                            .tactileClickable(pressedScale = 0.90f, onClick = onOpenDrawer)
+                            .background(colors.surface, CraftShapes.Button)
+                            .border(1.dp, colors.outline, CraftShapes.Button)
+                            .padding(8.dp)
                     ) {
                         Icon(CraftIcons.Menu, contentDescription = "Menu", tint = colors.onSurface, modifier = Modifier.size(18.dp))
                     }
@@ -239,99 +253,73 @@ fun PickerScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (supportsGrid) {
-                        Box(
-                            modifier = Modifier
-                                .tactileClickable(pressedScale = 0.92f) { gridMode = !gridMode }
-                                .background(colors.surface, sharp)
-                                .border(1.dp, colors.outline, sharp)
-                                .padding(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (gridMode) CraftIcons.ListView else CraftIcons.Grid,
-                                contentDescription = "Toggle Layout",
-                                tint = colors.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    if (filteredFiles.isNotEmpty()) {
+                    if (selectedMap.isNotEmpty()) {
                         Text(
-                            text = if (allFilteredSelected) "NONE" else "ALL",
+                            text = "CLEAR (${selectedMap.size})",
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (allFilteredSelected) colors.primary else colors.onSurface,
+                            fontSize = 10.sp,
+                            color = colors.primary,
                             modifier = Modifier
-                                .tactileClickable(pressedScale = 0.94f) {
-                                    if (allFilteredSelected) {
-                                        filteredFiles.forEach { selectedMap.remove(it.id) }
-                                    } else {
-                                        filteredFiles.forEach { selectedMap[it.id] = it }
-                                    }
-                                }
-                                .background(colors.surface, sharp)
-                                .border(1.dp, if (allFilteredSelected) colors.primary else colors.outline, sharp)
-                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                                .tactileClickable { selectedMap.clear() }
+                                .background(colors.primary.copy(alpha = 0.12f), CraftShapes.Pill)
+                                .border(1.dp, colors.primary.copy(alpha = 0.4f), CraftShapes.Pill)
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
-
-                    Box(
-                        modifier = Modifier
-                            .tactileClickable(pressedScale = 0.92f) { reloadNonce++ }
-                            .background(colors.surface, sharp)
-                            .border(1.dp, colors.outline, sharp)
-                            .padding(6.dp)
-                    ) {
-                        Icon(CraftIcons.Refresh, contentDescription = "Refresh", tint = colors.onSurface, modifier = Modifier.size(15.dp))
+                    if (isVisualCategory) {
+                        Box(
+                            modifier = Modifier
+                                .tactileClickable(pressedScale = 0.90f) { gridView = !gridView }
+                                .background(colors.surface, CraftShapes.Button)
+                                .border(1.dp, colors.outline, CraftShapes.Button)
+                                .padding(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (gridView) CraftIcons.ListView else CraftIcons.Grid,
+                                contentDescription = "Toggle Layout",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            AnimatedVisibility(
-                visible = directTargetPeer != null,
-                enter = fadeIn(tween(180)) + expandVertically(),
-                exit = fadeOut(tween(140)) + shrinkVertically()
-            ) {
-                Column {
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        color = colors.surfaceVariant,
-                        shape = sharp,
-                        border = BorderStroke(1.dp, Color(0xFFDC2626)),
-                        modifier = Modifier.fillMaxWidth()
+            // Direct Peer Send Target Banner
+            if (directTargetPeer != null) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = colors.primary.copy(alpha = 0.11f),
+                    shape = CraftShapes.InnerCard,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(CraftIcons.Phone, contentDescription = null, tint = colors.primary, modifier = Modifier.size(15.dp))
                             Text(
-                                text = "SENDING TO: $lastDirectAlias",
+                                text = "SENDING TO: ${directTargetPeer.alias.uppercase()}",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = Color(0xFFDC2626),
+                                fontSize = 10.5.sp,
+                                color = colors.primary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "CANCEL",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = colors.onSurface,
-                                modifier = Modifier
-                                    .padding(start = 8.dp)
-                                    .clickable {
-                                        view.tickHaptic()
-                                        selectedMap.clear()
-                                        onCancelDirectTarget()
-                                    }
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Text(
+                            text = "CANCEL",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = colors.onSurface,
+                            modifier = Modifier.clickable(onClick = onCancelDirectTarget)
+                        )
                     }
                 }
             }
@@ -339,26 +327,27 @@ fun PickerScreen(
             Spacer(Modifier.height(10.dp))
 
             CategoryBar(
-                selectedCategory = category,
-                onSelectCategory = {
-                    category = it
-                    subFilter = "All"
+                selectedCategory = selectedCategory,
+                onSelectCategory = { cat ->
+                    selectedCategory = cat
+                    selectedSubFilter = "All"
                 },
                 subFilters = subFilters,
-                selectedSubFilter = subFilter,
-                onSelectSubFilter = { subFilter = it },
+                selectedSubFilter = selectedSubFilter,
+                onSelectSubFilter = { selectedSubFilter = it },
                 sortMode = sortMode,
                 onCycleSort = { sortMode = sortMode.next() }
             )
 
             Spacer(Modifier.height(8.dp))
 
+            // Rounded Search Input
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surface, sharp)
-                    .border(1.dp, colors.outline, sharp)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .background(colors.surface, CraftShapes.Input)
+                    .border(1.dp, colors.outline, CraftShapes.Input)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -366,9 +355,9 @@ fun PickerScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = "Filter ${category.label.lowercase()} · tap VIEW to preview",
+                            text = "Search ${selectedCategory.label.lowercase()}...",
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             color = colors.onSurfaceVariant
                         )
                     }
@@ -386,66 +375,51 @@ fun PickerScreen(
                         text = "×",
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
                         color = colors.primary,
-                        modifier = Modifier.clickable {
-                            view.tickHaptic()
-                            searchQuery = ""
-                        }
+                        modifier = Modifier.clickable { searchQuery = "" }
                     )
                 }
             }
 
-            if (category == FileCategory.DOCS && !hasAllFiles) {
+            // Permission Banner if needed for the active category
+            val needsMediaBanner = !hasMediaPerm &&
+                (selectedCategory == FileCategory.PHOTOS || selectedCategory == FileCategory.VIDEOS || selectedCategory == FileCategory.AUDIO)
+            val needsDocsBanner = !hasAllFiles && selectedCategory == FileCategory.DOCS
+
+            if (needsMediaBanner || needsDocsBanner) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    color = colors.surfaceVariant,
-                    shape = sharp,
+                    color = colors.surface,
+                    shape = CraftShapes.InnerCard,
                     border = BorderStroke(1.dp, colors.primary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Enable All Files Access to list all PDFs from Downloads & WhatsApp directly.",
-                            fontSize = 11.sp,
+                            text = if (needsDocsBanner) "Allow All Files Access to list PDFs, Docs & WhatsApp files." else "Allow media permission to browse files.",
+                            fontSize = 11.5.sp,
+                            color = colors.onSurface,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedButton(
-                            onClick = { allFilesLauncher.launch(PermissionHelper.allFilesAccessIntent(context)) },
-                            shape = sharp,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (needsDocsBanner) {
+                                    runCatching { allFilesLauncher.launch(PermissionHelper.allFilesAccessIntent(context)) }
+                                } else {
+                                    mediaPermLauncher.launch(PermissionHelper.requiredMediaPermissions())
+                                }
+                            },
+                            shape = CraftShapes.Pill,
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                         ) {
-                            Text("ENABLE", fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                        }
-                    }
-                }
-            } else if ((category == FileCategory.PHOTOS || category == FileCategory.VIDEOS || category == FileCategory.AUDIO) && !hasMediaPerm) {
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    color = colors.surfaceVariant,
-                    shape = sharp,
-                    border = BorderStroke(1.dp, colors.primary),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Grant Media permission to browse Camera, WhatsApp photos & audio.",
-                            fontSize = 11.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            onClick = { mediaPermLauncher.launch(PermissionHelper.requiredMediaPermissions()) },
-                            shape = sharp,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("ALLOW", fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                            Text("ALLOW", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                         }
                     }
                 }
@@ -453,62 +427,48 @@ fun PickerScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            if (loading) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("INDEXING ${category.label.uppercase()}...", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.onSurfaceVariant)
-                }
-            } else if (filteredFiles.isEmpty()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("No ${category.label.lowercase()} found.", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.onSurfaceVariant)
-                }
-            } else {
-                AnimatedContent(
-                    targetState = supportsGrid && gridMode,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    label = "pickerLayout"
-                ) { showGrid ->
-                    if (showGrid) {
+            // File Content Grid / List
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    loading -> {
+                        Text(
+                            text = "INDEXING ${selectedCategory.label.uppercase()}...",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                    displayed.isEmpty() -> {
+                        Text(
+                            text = if (searchQuery.isNotBlank()) "No matches for \"$searchQuery\"" else "No ${selectedCategory.label.lowercase()} found.",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                    isVisualCategory && gridView -> {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            gridItems(filteredFiles, key = { it.id }) { item ->
-                                val checked = selectedMap.containsKey(item.id)
-                                val tileScale by animateFloatAsState(
-                                    targetValue = if (checked) 0.96f else 1f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    ),
-                                    label = "tileScale"
-                                )
-                                val tileBorder by animateColorAsState(
-                                    targetValue = if (checked) colors.primary else colors.outline,
+                            items(displayed, key = { it.id }) { item ->
+                                val isSelected = selectedMap.containsKey(item.id)
+                                val borderColor by animateColorAsState(
+                                    targetValue = if (isSelected) colors.primary else colors.outline,
                                     animationSpec = tween(160),
-                                    label = "tileBorder"
+                                    label = "gridBorder"
                                 )
-                                val checkBg by animateColorAsState(
-                                    targetValue = if (checked) colors.primary else Color.Black.copy(alpha = 0.55f),
-                                    animationSpec = tween(160),
-                                    label = "checkBg"
-                                )
-
                                 Box(
                                     modifier = Modifier
-                                        .animateItem()
                                         .aspectRatio(1f)
-                                        .graphicsLayer {
-                                            scaleX = tileScale
-                                            scaleY = tileScale
-                                        }
-                                        .border(if (checked) 2.dp else 1.dp, tileBorder, sharp)
-                                        .clickable {
-                                            view.tickHaptic()
-                                            if (checked) selectedMap.remove(item.id) else selectedMap[item.id] = item
-                                        }
+                                        .clip(CraftShapes.InnerCard)
+                                        .border(if (isSelected) 2.5.dp else 1.dp, borderColor, CraftShapes.InnerCard)
+                                        .tactileClickable(pressedScale = 0.95f) { toggleSelect(item) }
                                 ) {
                                     FileThumbnailBox(
                                         cacheKey = item.id,
@@ -520,138 +480,137 @@ fun PickerScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
 
-                                    // Top-left selection checkbox with spring pop checkmark
-Box(
-    modifier = Modifier
-        .align(Alignment.TopStart)
-        .padding(4.dp)
-        .size(21.dp)
-        .background(checkBg, RoundedCornerShape(3.dp))
-        .border(1.dp, Color.White, RoundedCornerShape(3.dp)),
-    contentAlignment = Alignment.Center
-) {
-    androidx.compose.animation.AnimatedVisibility(
-        visible = checked,
-        enter = scaleIn(
-            initialScale = 0.4f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            )
-        ) + fadeIn(tween(110)),
-        exit = scaleOut(targetScale = 0.4f, animationSpec = tween(100)) + fadeOut(tween(100))
-    ) {
-        Icon(
-            CraftIcons.Check,
-            contentDescription = "Selected",
-            tint = Color.White,
-            modifier = Modifier.size(13.dp)
-        )
-    }
-}
+                                    // Top-left selection badge
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(6.dp)
+                                            .size(22.dp)
+                                            .background(
+                                                if (isSelected) colors.primary else Color.Black.copy(alpha = 0.45f),
+                                                CircleShape
+                                            )
+                                            .border(1.5.dp, Color.White, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = CraftIcons.Check,
+                                                contentDescription = "Selected",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
 
-                                    // Top-right VIEW button
+                                    // Top-right quick VIEW button
                                     Text(
                                         text = "VIEW",
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 8.5.sp,
                                         fontWeight = FontWeight.Bold,
+                                        fontSize = 8.5.sp,
                                         color = Color.White,
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(2.dp))
-                                            .clickable { handlePreviewTap(item) }
-                                            .padding(horizontal = 5.dp, vertical = 3.dp)
+                                            .padding(6.dp)
+                                            .background(Color.Black.copy(alpha = 0.65f), CraftShapes.Pill)
+                                            .clickable { openPreview(item) }
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
                                     )
-
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth()
-                                            .background(Color.Black.copy(alpha = 0.58f))
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = AppRegistry.formatBytes(item.sizeBytes),
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 9.sp,
-                                            color = Color.White,
-                                            maxLines = 1
-                                        )
-                                    }
                                 }
                             }
                         }
-                    } else {
+                    }
+                    else -> {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            items(filteredFiles, key = { it.id }) { item ->
-                                val checked = selectedMap.containsKey(item.id)
-                                val rowBg by animateColorAsState(
-                                    targetValue = if (checked) colors.surfaceVariant else colors.surface,
-                                    animationSpec = tween(160),
-                                    label = "rowBg"
-                                )
-                                val rowBorder by animateColorAsState(
-                                    targetValue = if (checked) colors.primary else colors.outline,
+                            items(displayed, key = { it.id }) { item ->
+                                val isSelected = selectedMap.containsKey(item.id)
+                                val borderColor by animateColorAsState(
+                                    targetValue = if (isSelected) colors.primary else colors.outline,
                                     animationSpec = tween(160),
                                     label = "rowBorder"
                                 )
-                                Surface(
-                                    color = rowBg,
-                                    shape = sharp,
-                                    border = BorderStroke(1.dp, rowBorder),
+                                val bgColor by animateColorAsState(
+                                    targetValue = if (isSelected) colors.primary.copy(alpha = 0.08f) else colors.surface,
+                                    animationSpec = tween(160),
+                                    label = "rowBg"
+                                )
+
+                                Row(
                                     modifier = Modifier
-                                        .animateItem()
                                         .fillMaxWidth()
-                                        .clickable {
-                                            view.tickHaptic()
-                                            if (checked) selectedMap.remove(item.id) else selectedMap[item.id] = item
-                                        }
+                                        .animateItem()
+                                        .tactileClickable(pressedScale = 0.985f) { toggleSelect(item) }
+                                        .background(bgColor, CraftShapes.InnerCard)
+                                        .border(if (isSelected) 1.5.dp else 1.dp, borderColor, CraftShapes.InnerCard)
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .background(if (isSelected) colors.primary else colors.background, CircleShape)
+                                            .border(1.5.dp, if (isSelected) colors.primary else colors.outline, CircleShape),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = { isChecked ->
-                                                view.tickHaptic()
-                                                if (isChecked) selectedMap[item.id] = item else selectedMap.remove(item.id)
-                                            }
-                                        )
-                                        FileThumbnailBox(
-                                            cacheKey = item.id,
-                                            fileName = item.name,
-                                            mimeType = item.mimeType,
-                                            uri = item.uri,
-                                            packageName = item.packageName,
-                                            size = 42.dp,
-                                            onClick = { handlePreviewTap(item) }
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = item.name,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val dateStr = if (item.modifiedMs > 0L) dateFmt.format(Date(item.modifiedMs)) else ""
-                                            Text(
-                                                text = "${item.bucket} · ${AppRegistry.formatBytes(item.sizeBytes)}${if (dateStr.isNotEmpty()) " · $dateStr" else ""}",
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.sp,
-                                                color = colors.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        if (isSelected) {
+                                            Icon(CraftIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                         }
                                     }
+
+                                    FileThumbnailBox(
+                                        cacheKey = item.id,
+                                        fileName = item.name,
+                                        mimeType = item.mimeType,
+                                        uri = item.uri,
+                                        packageName = item.packageName,
+                                        size = 42.dp,
+                                        onClick = { openPreview(item) }
+                                    )
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.name,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = "${AppRegistry.formatBytes(item.sizeBytes)} · ${item.bucket}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    // Inline Preview pill for Audio, PDF, Docs, Images & Videos
+                                    val actionLabel = when (item.category) {
+                                        FileCategory.AUDIO -> "PLAY"
+                                        FileCategory.APPS -> "INFO"
+                                        else -> "VIEW"
+                                    }
+                                    Text(
+                                        text = actionLabel,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.5.sp,
+                                        color = colors.primary,
+                                        modifier = Modifier
+                                            .tactileClickable(pressedScale = 0.90f) { openPreview(item) }
+                                            .background(colors.primary.copy(alpha = 0.12f), CraftShapes.Pill)
+                                            .border(1.dp, colors.primary.copy(alpha = 0.35f), CraftShapes.Pill)
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
                                 }
                             }
                         }
@@ -659,160 +618,118 @@ Box(
                 }
             }
 
-            // Smooth slide-up Bottom Action Bar
+            // Floating Bottom Action Bar when 1+ files are selected
             AnimatedVisibility(
-                visible = selectedMap.isNotEmpty(),
-                enter = fadeIn(tween(180)) + expandVertically() + slideInVertically(tween(200)) { it / 3 },
+                visible = selectedMap.isNotEmpty() || directTargetPeer != null,
+                enter = fadeIn(tween(180)) + expandVertically(),
                 exit = fadeOut(tween(140)) + shrinkVertically()
             ) {
-                Column {
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        color = colors.surface,
-                        shape = sharp,
-                        border = BorderStroke(1.dp, if (directTargetPeer != null) Color(0xFFDC2626) else colors.primary),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    color = colors.surface,
+                    shape = CraftShapes.Card,
+                    border = BorderStroke(1.2.dp, colors.primary),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    val chosen = selectedMap.values.toList()
+                    if (directTargetPeer != null) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    selectedMap.clear()
+                                    onCancelDirectTarget()
+                                },
+                                shape = CraftShapes.Button,
+                                modifier = Modifier.weight(0.9f)
                             ) {
+                                Text("CANCEL", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                            Button(
+                                enabled = chosen.isNotEmpty(),
+                                onClick = {
+                                    view.confirmHaptic()
+                                    AppRegistry.startPeerTransfer(context, directTargetPeer, chosen)
+                                    selectedMap.clear()
+                                    onDirectSendStarted()
+                                },
+                                shape = CraftShapes.Button,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                modifier = Modifier.weight(1.4f)
+                            ) {
+                                Icon(CraftIcons.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "SELECTED: $lastSelectedCount · ${AppRegistry.formatBytes(lastSelectedBytes)}",
+                                    text = if (chosen.isEmpty()) "SELECT FILES" else "SEND (${chosen.size})",
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (directTargetPeer != null) Color(0xFFDC2626) else colors.primary
-                                )
-                                Text(
-                                    text = "CLEAR",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clickable {
-                                        view.tickHaptic()
-                                        selectedMap.clear()
-                                    }
+                                    fontSize = 11.5.sp
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
-
-                            if (directTargetPeer != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val totalBytes = chosen.sumOf { it.sizeBytes }
+                            Text(
+                                text = "${chosen.size} SELECTED · ${AppRegistry.formatBytes(totalBytes)}",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                                color = colors.primary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        view.confirmHaptic()
+                                        AppRegistry.setPendingSendFiles(chosen)
+                                        selectedMap.clear()
+                                        onSendToRadar()
+                                    },
+                                    shape = CraftShapes.Button,
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            view.tickHaptic()
-                                            selectedMap.clear()
-                                            onCancelDirectTarget()
-                                        },
-                                        shape = sharp,
-                                        border = BorderStroke(1.dp, colors.onSurface),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = "CANCEL",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Button(
-                                        onClick = {
-                                            val picked = selectedMap.values.toList()
-                                            if (picked.isEmpty()) return@Button
-                                            view.confirmHaptic()
-                                            selectedMap.clear()
-                                            AppRegistry.startPeerTransfer(context, directTargetPeer, picked)
-                                            onDirectSendStarted()
-                                        },
-                                        shape = sharp,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFDC2626),
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(CraftIcons.Send, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "SEND ($lastSelectedCount)",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    Text("TO PHONE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                                 }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Button(
+                                    onClick = {
+                                        view.confirmHaptic()
+                                        AppRegistry.addIndexedFilesToPcLink(chosen)
+                                        selectedMap.clear()
+                                        Toast.makeText(context, "Added ${chosen.size} file(s) to PC Link", Toast.LENGTH_SHORT).show()
+                                        onSendToPcLink()
+                                    },
+                                    shape = CraftShapes.Button,
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.secondary),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            val picked = selectedMap.values.toList()
-                                            if (picked.isEmpty()) return@Button
-                                            view.confirmHaptic()
-                                            AppRegistry.setPendingSendFiles(picked)
-                                            selectedMap.clear()
-                                            onSendToRadar()
-                                        },
-                                        shape = sharp,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("TO PHONE", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val picked = selectedMap.values.toList()
-                                            if (picked.isEmpty()) return@OutlinedButton
-                                            view.confirmHaptic()
-                                            AppRegistry.addIndexedFilesToPcLink(picked)
-                                            selectedMap.clear()
-                                            Toast.makeText(context, "Queued ${picked.size} file(s) for Laptop", Toast.LENGTH_SHORT).show()
-                                            onSendToPcLink()
-                                        },
-                                        shape = sharp,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                        border = BorderStroke(1.dp, colors.onSurface),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("TO LAPTOP", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    }
-                                    OutlinedButton(
-                                        enabled = !preparingShare,
-                                        onClick = {
-                                            val picked = selectedMap.values.toList()
-                                            if (picked.isEmpty()) return@OutlinedButton
-                                            view.confirmHaptic()
-                                            scope.launch {
-                                                preparingShare = true
-                                                shareFilesExternally(context, picked)
-                                                preparingShare = false
-                                                selectedMap.clear()
-                                            }
-                                        },
-                                        shape = sharp,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                        border = BorderStroke(1.dp, colors.primary),
-                                        modifier = Modifier.weight(0.95f)
-                                    ) {
-                                        Icon(CraftIcons.Share, contentDescription = "Share outside", tint = colors.primary, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = if (preparingShare) "WAIT" else "SHARE",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.primary,
-                                            maxLines = 1
-                                        )
-                                    }
+                                    Text("TO LAPTOP", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        view.confirmHaptic()
+                                        scope.launch { shareFilesExternally(context, chosen) }
+                                    },
+                                    shape = CraftShapes.Button,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(0.85f)
+                                ) {
+                                    Icon(CraftIcons.Share, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("SHARE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                                 }
                             }
                         }

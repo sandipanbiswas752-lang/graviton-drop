@@ -18,3 +18,5 @@ app/build/
 .DS_Store
 Thumbs.db
 BeamLocal_codebase.txt
+
+.kotlin/

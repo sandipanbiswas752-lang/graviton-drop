@@ -1,699 +1,1711 @@
-<!doctype html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Graviton Drop — PC Link</title>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Graviton Drop · PC Link</title>
 <style>
   :root {
-    --bg: #F4F2EC; --panel: #ECE9E0; --card: #FAF8F4;
-    --ink: #181816; --muted: #6E6B63; --line: #D4D0C5;
-    --accent: #FF4F00; --code-bg: #EFECE3;
-    --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --bg: #F4F2EC;
+    --surface: #FAF8F4;
+    --surface-2: #ECE9E0;
+    --canvas: #E6DFD2;
+    --canvas-dot: rgba(24, 24, 22, 0.065);
+    --text: #181816;
+    --muted: #6A675F;
+    --outline: #DAD5C9;
+    --primary: #FF4F00;
+    --primary-hover: #E54700;
+    --primary-soft: rgba(255, 79, 0, 0.11);
+    --primary-ring: rgba(255, 79, 0, 0.28);
+    --danger: #DC2626;
+    --danger-soft: rgba(220, 38, 38, 0.10);
+    --danger-border: rgba(220, 38, 38, 0.40);
+    --success: #16A34A;
+    --success-soft: rgba(22, 163, 74, 0.12);
+    --success-border: rgba(22, 163, 74, 0.35);
+    --blue: #2563EB;
+
+    --bubble-laptop-bg: #EAF3FF;
+    --bubble-laptop-border: #B8D4F8;
+    --bubble-laptop-label: #1D4ED8;
+
+    --bubble-self-bg: #FFF1E8;
+    --bubble-self-border: #FFC2A1;
+    --bubble-self-label: #D94300;
+
+    --bubble-phone-bg: #E8F8EE;
+    --bubble-phone-border: #A7E3BE;
+    --bubble-phone-label: #15803D;
+
+    --code-bg: rgba(250, 248, 244, 0.90);
+    --shadow-sm: 0 2px 8px rgba(24, 24, 22, 0.045);
+    --shadow-md: 0 10px 28px rgba(24, 24, 22, 0.075);
+    --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+    --sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); }
-  body { display: flex; flex-direction: column; overflow: hidden; }
-  header {
-    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-    padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--card); flex-shrink: 0;
+
+  [data-theme="dark"] {
+    --bg: #111210;
+    --surface: #1A1B18;
+    --surface-2: #242621;
+    --canvas: #0D0F0D;
+    --canvas-dot: rgba(244, 242, 236, 0.05);
+    --text: #F4F2EC;
+    --muted: #A19E94;
+    --outline: #2F312B;
+    --primary: #FF9500;
+    --primary-hover: #FFA629;
+    --primary-soft: rgba(255, 149, 0, 0.14);
+    --primary-ring: rgba(255, 149, 0, 0.30);
+    --danger: #F87171;
+    --danger-soft: rgba(220, 38, 38, 0.16);
+    --danger-border: rgba(248, 113, 113, 0.42);
+    --success: #4ADE80;
+    --success-soft: rgba(74, 222, 128, 0.13);
+    --success-border: rgba(74, 222, 128, 0.32);
+    --blue: #60A5FA;
+
+    --bubble-laptop-bg: #152233;
+    --bubble-laptop-border: #2C4A6E;
+    --bubble-laptop-label: #60A5FA;
+
+    --bubble-self-bg: #2D1E14;
+    --bubble-self-border: #8C4E27;
+    --bubble-self-label: #FF9500;
+
+    --bubble-phone-bg: #13291E;
+    --bubble-phone-border: #2A5E42;
+    --bubble-phone-label: #4ADE80;
+
+    --code-bg: rgba(17, 18, 16, 0.88);
+    --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.24);
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.40);
   }
-  .brand { font-family: var(--mono); font-weight: 700; letter-spacing: 0.08em; font-size: 13px; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 8px; }
-  .hdr-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .status { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-  #lockBox {
-    max-width: 380px; width: 92%; margin: 80px auto; padding: 24px;
-    background: var(--card); border: 1px solid var(--line);
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.22s ease, color 0.22s ease;
   }
-  #lockBox h2 { margin: 0 0 8px; font-size: 17px; }
-  #lockBox p { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
-  .row { display: flex; gap: 8px; align-items: stretch; }
-  input[type="text"], select, textarea {
-    padding: 8px 10px; border: 1px solid var(--line); background: var(--bg);
-    font-family: var(--mono); font-size: 12.5px; color: var(--ink); outline: none;
+
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--outline); border-radius: 999px; }
+
+  #pinGate {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 50;
   }
-  input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
-  textarea {
-    flex: 1; resize: vertical; min-height: 52px; max-height: 260px;
-    line-height: 1.4; white-space: pre; overflow-wrap: normal; overflow-x: auto;
+
+  .pin-card {
+    width: 100%;
+    max-width: 400px;
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 24px;
+    padding: 30px 26px;
+    box-shadow: var(--shadow-md);
+    text-align: center;
+    animation: cardPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  button {
-    display: inline-flex; align-items: center; gap: 5px; justify-content: center;
-    padding: 8px 12px; border: 1px solid var(--ink); background: var(--ink); color: var(--card);
-    font-family: var(--mono); font-size: 11px; font-weight: 600; cursor: pointer; letter-spacing: 0.04em;
+  @keyframes cardPop {
+    from { opacity: 0; transform: translateY(10px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .pin-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--primary), #FF7A1A);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px var(--primary-ring);
+    flex-shrink: 0;
+  }
+
+  .pin-card h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+  .pin-sub { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin-bottom: 18px; }
+
+  .pin-client-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--bubble-laptop-label);
+    background: var(--bubble-laptop-bg);
+    border: 1px solid var(--bubble-laptop-border);
+    padding: 5px 13px;
+    border-radius: 999px;
+    margin-bottom: 18px;
+  }
+
+  .pin-input {
+    width: 100%;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.42em;
+    padding: 13px 16px;
+    border-radius: 14px;
+    border: 1.5px solid var(--outline);
+    background: var(--bg);
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.18s, box-shadow 0.18s;
+  }
+  .pin-input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 4px var(--primary-soft);
+  }
+
+  .pin-btn {
+    width: 100%;
+    margin-top: 14px;
+    padding: 13px;
+    border: none;
+    border-radius: 14px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.12s;
+  }
+  .pin-btn:hover { background: var(--primary-hover); }
+  .pin-btn:active { transform: scale(0.985); }
+
+  .pin-err {
+    margin-top: 10px;
+    min-height: 18px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--danger);
+  }
+
+  #appShell {
+    display: none;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 18px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--outline);
+    flex-shrink: 0;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-name {
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .brand-tag {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--primary);
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-ring);
+    padding: 2px 9px;
+    border-radius: 999px;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    background: var(--bg);
+    border: 1px solid var(--outline);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .pill-btn {
+    border: 1px solid var(--outline);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-weight: 600;
+    font-size: 12px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.16s ease;
     white-space: nowrap;
+    text-decoration: none;
   }
-  button svg, .ic { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-  button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.ghost { background: transparent; color: var(--ink); border-color: var(--line); padding: 4px 8px; font-size: 10.5px; }
-  button.ghost.active { border-color: var(--accent); color: var(--accent); }
-  button.attach-btn {
-    width: 48px; padding: 0; flex-shrink: 0;
-    background: var(--bg); color: var(--ink); border: 1px solid var(--line);
-    transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.1s;
-  }
-  button.attach-btn svg { width: 21px; height: 21px; stroke-width: 2.2; }
-  button.attach-btn:hover { border-color: var(--accent); color: var(--accent); background: #FFF4EE; }
-  button.attach-btn:active { transform: scale(0.95); }
+  .pill-btn:hover { border-color: var(--primary); color: var(--primary); }
+  .pill-btn:active { transform: scale(0.96); }
 
-  main {
-    display: none; flex: 1; min-height: 0; width: 100%;
-    padding: 12px 14px; gap: 0; overflow: hidden;
-  }
-  .col-left {
-    display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0;
-    overflow-y: auto; padding-right: 4px; flex: 0 0 42%;
-  }
-  .resizer {
-    width: 12px; cursor: col-resize; display: flex; align-items: center; justify-content: center;
-    flex-shrink: 0; user-select: none;
-  }
-  .resizer::after {
-    content: ""; width: 3px; height: 48px; background: var(--line); border-radius: 2px; transition: background 0.15s;
-  }
-  .resizer:hover::after, .resizer.dragging::after { background: var(--accent); }
-  .col-right {
-    display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0;
-  }
-  @media (max-width: 820px) {
-    body { overflow: auto; }
-    main { flex-direction: column; overflow: visible; gap: 12px; }
-    .col-left { flex: none !important; width: 100% !important; padding-right: 0; }
-    .resizer { display: none; }
-    .col-right { min-height: 520px; }
-  }
+  .seg-group .pill-btn { border: none; background: transparent; padding: 5px 12px; color: var(--muted); }
+  .seg-group .pill-btn:hover { color: var(--text); }
+  .seg-group .pill-btn.active { background: var(--primary); color: #fff; box-shadow: 0 2px 6px var(--primary-ring); }
 
-  .pane {
-    background: var(--card); border: 1px solid var(--line); padding: 12px;
-    display: flex; flex-direction: column; min-width: 0;
+  .pill-btn.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .pill-btn.primary:hover { background: var(--primary-hover); color: #fff; border-color: var(--primary-hover); }
+
+  .pill-btn.danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-color: var(--danger-border);
   }
-  .pane.fill { flex: 1; min-height: 0; }
-  .pane-title {
-    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
-    color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;
+  .pill-btn.danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+  .pill-btn.success { background: var(--success); color: #fff; border-color: var(--success); }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--success-soft);
+    border: 1px solid var(--success-border);
+    padding: 5px 12px;
+    border-radius: 999px;
+    max-width: 260px;
   }
-  .drop {
-    border: 1.5px dashed var(--line); background: var(--bg); padding: 20px 14px;
-    text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s;
-  }
-  .drop:hover, .drop.over { border-color: var(--accent); background: #FFF4EE; }
-  .drop-plus {
-    width: 46px; height: 46px; margin: 0 auto 10px;
-    border-radius: 50%; border: 1.5px solid var(--accent);
-    background: rgba(255, 79, 0, 0.09); color: var(--accent);
-    display: flex; align-items: center; justify-content: center;
-    transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
-  }
-  .drop-plus svg {
-    width: 24px; height: 24px; stroke: currentColor; fill: none;
-    stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round;
-  }
-  .drop:hover .drop-plus, .drop.over .drop-plus {
-    background: var(--accent); color: #fff; transform: scale(1.06);
-  }
-  .drop strong { display: block; font-size: 13px; margin-bottom: 3px; }
-  .drop span { font-size: 11px; color: var(--muted); font-family: var(--mono); }
-  .meter { height: 6px; background: var(--panel); margin-top: 10px; overflow: hidden; display: none; }
-  .meter > div { height: 100%; width: 0%; background: var(--accent); transition: width 0.08s linear; }
-  #uploadNote { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 6px; min-height: 16px; }
-  #chatUploadNote {
-    display: none; font-family: var(--mono); font-size: 11px; color: var(--accent);
-    background: #FFF4EE; border: 1px solid var(--accent); padding: 5px 9px; margin-bottom: 6px;
-  }
-  .list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; min-width: 0; }
-  .item {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); min-width: 0;
-  }
-  .item-info { min-width: 0; flex: 1; }
-  .item-name { font-size: 12.5px; font-weight: 600; word-break: break-word; }
-  .item-meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
-  a.dl {
-    text-decoration: none; font-family: var(--mono); font-size: 10.5px; font-weight: 700;
-    padding: 5px 10px; background: var(--accent); color: #fff; white-space: nowrap; flex-shrink: 0;
+  .status-pill span.status-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .chat-controls {
-    display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px;
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--success);
+    flex-shrink: 0;
+    animation: breatheDot 2.1s ease-in-out infinite;
   }
-  .chat-controls select { max-width: 170px; padding: 5px 8px; font-size: 11px; }
+  @keyframes breatheDot {
+    0%, 100% { box-shadow: 0 0 0 2px var(--success-soft); }
+    50% { box-shadow: 0 0 0 6px transparent; }
+  }
+
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 0.90fr 1.30fr;
+    gap: 14px;
+    padding: 14px 18px;
+    overflow: hidden;
+  }
+  .workspace.mode-files { grid-template-columns: 1.38fr 0.92fr; }
+  .workspace.mode-split { grid-template-columns: 0.90fr 1.30fr; }
+  .workspace.mode-chat { grid-template-columns: 0.60fr 1.70fr; }
+
+  .left-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 18px;
+    padding: 15px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 11px;
+  }
+
+  .card-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .card-meta {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--outline);
+    padding: 2px 9px;
+    border-radius: 999px;
+  }
+
+  .drop-zone {
+    border: 2px dashed var(--outline);
+    border-radius: 16px;
+    background: var(--bg);
+    padding: 24px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+  }
+  .drop-zone:hover, .drop-zone.drag-over {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    box-shadow: 0 0 0 4px var(--primary-soft);
+  }
+  .drop-zone.drag-over { transform: scale(1.012); }
+
+  .plus-circle {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 10px;
+    border-radius: 50%;
+    background: var(--primary-soft);
+    border: 1.8px solid var(--primary);
+    color: var(--primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s, color 0.18s;
+  }
+  .drop-zone:hover .plus-circle, .drop-zone.drag-over .plus-circle {
+    transform: scale(1.08);
+    background: var(--primary);
+    color: #fff;
+  }
+
+  .drop-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+  .drop-sub { font-size: 12px; color: var(--muted); }
+
+  .upload-progress {
+    display: none;
+    margin-top: 10px;
+    background: var(--bg);
+    border: 1px solid var(--primary);
+    border-radius: 12px;
+    padding: 9px 12px;
+  }
+  .upload-progress.active { display: block; }
+  .upload-bar-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .upload-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--primary);
+    border-radius: 999px;
+    transition: width 0.12s linear;
+  }
+
+  .file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+
+  .file-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 13px;
+    background: var(--bg);
+    border: 1px solid var(--outline);
+    transition: border-color 0.15s;
+  }
+  .file-row:hover { border-color: var(--primary-ring); }
+  .file-meta { min-width: 0; flex: 1; }
+  .file-name {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .file-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .empty-note { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+
+  .chat-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 20px;
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .contact-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 12px 15px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--outline);
+  }
+
+  .contact-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .contact-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border: 1.5px solid var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+  .contact-avatar.type-laptop {
+    border-color: var(--bubble-laptop-border);
+    background: var(--bubble-laptop-bg);
+    color: var(--bubble-laptop-label);
+  }
+  .contact-avatar.type-phone {
+    border-color: var(--bubble-phone-border);
+    background: var(--bubble-phone-bg);
+    color: var(--bubble-phone-label);
+  }
+
+  .contact-info { min-width: 0; flex: 1; }
+  .contact-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .contact-name {
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .contact-type-tag {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--outline);
+  }
+
+  .chat-switcher-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+
+  .clean-select {
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--outline);
+    border-radius: 999px;
+    padding: 6px 12px;
+    outline: none;
+    cursor: pointer;
+    max-width: 215px;
+  }
+  .clean-select:focus { border-color: var(--primary); }
+
+  .chat-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 15px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--outline);
+  }
+
   .search-wrap {
-    flex: 1; min-width: 150px; display: flex; align-items: center; gap: 6px;
-    border: 1px solid var(--line); background: var(--bg); padding: 0 8px;
+    flex: 1;
+    min-width: 170px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 999px;
+    padding: 5px 12px;
+    transition: border-color 0.16s, box-shadow 0.16s;
   }
-  .search-wrap input { border: none; background: transparent; padding: 5px 0; width: 100%; }
+  .search-wrap:focus-within {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+  }
+  .search-wrap input {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    outline: none;
+  }
+
   .chat-feed {
-    flex: 1; min-height: 0; overflow-y: auto; background: var(--bg); border: 1px solid var(--line);
-    padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px;
-    transition: border-color 0.15s, background 0.15s;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 18px;
+    background-color: var(--canvas);
+    background-image: radial-gradient(var(--canvas-dot) 1.25px, transparent 1.25px);
+    background-size: 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: background-color 0.2s, box-shadow 0.18s;
   }
-  .chat-feed.over { border: 1.5px dashed var(--accent); background: #FFF4EE; }
+  .chat-feed.drag-over {
+    outline: 2.5px dashed var(--primary);
+    outline-offset: -8px;
+    box-shadow: inset 0 0 32px var(--primary-soft);
+  }
+
   .date-pill {
-    align-self: center; font-family: var(--mono); font-size: 10.5px; font-weight: 700;
-    color: var(--muted); background: var(--panel); border: 1px solid var(--line);
-    padding: 3px 10px; margin: 4px 0; letter-spacing: 0.04em;
+    align-self: center;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 999px;
+    padding: 4px 13px;
+    margin: 4px 0;
+    box-shadow: var(--shadow-sm);
   }
+
+  .bubble-row {
+    display: flex;
+    width: 100%;
+    animation: bubbleIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes bubbleIn {
+    from { opacity: 0; transform: translateY(8px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .bubble-row.align-right { justify-content: flex-end; }
+  .bubble-row.align-left { justify-content: flex-start; }
+
   .bubble {
-    padding: 8px 10px; border: 1px solid var(--line); background: var(--card);
-    max-width: 96%; min-width: 0;
+    max-width: min(76%, 620px);
+    min-width: 215px;
+    padding: 10px 13px;
+    border-radius: 17px;
+    border: 1px solid var(--outline);
+    box-shadow: var(--shadow-sm);
   }
-  .bubble.me { align-self: flex-end; border-color: var(--ink); }
+  .bubble.type-laptop {
+    background: var(--bubble-laptop-bg);
+    border-color: var(--bubble-laptop-border);
+    border-top-right-radius: 5px;
+  }
+  .bubble.type-self {
+    background: var(--bubble-self-bg);
+    border-color: var(--bubble-self-border);
+    border-top-left-radius: 5px;
+  }
+  .bubble.type-phone {
+    background: var(--bubble-phone-bg);
+    border-color: var(--bubble-phone-border);
+    border-top-left-radius: 5px;
+  }
+
   .bubble-head {
-    display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
-    font-family: var(--mono); font-size: 10px; color: var(--muted); margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 5px;
   }
+
+  .bubble-sender {
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .bubble-time {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    opacity: 0.72;
+    margin-left: 5px;
+  }
+  .bubble.type-laptop .bubble-sender { color: var(--bubble-laptop-label); }
+  .bubble.type-self .bubble-sender { color: var(--bubble-self-label); }
+  .bubble.type-phone .bubble-sender { color: var(--bubble-phone-label); }
+
+  .bubble-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .mini-btn {
+    border: 1px solid var(--outline);
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--sans);
+    font-weight: 600;
+    font-size: 10.5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .mini-btn:hover { border-color: var(--primary); color: var(--primary); }
+  .mini-btn.del {
+    color: var(--danger);
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    padding: 2px 7px;
+  }
+  .mini-btn.del:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+  .mini-btn.copied { background: var(--success); color: #fff; border-color: var(--success); }
+
   .bubble-text {
-    margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
-  .bubble-code {
-    margin: 0; padding: 8px 10px; background: var(--code-bg); border: 1px solid var(--line);
-    font-family: var(--mono); font-size: 12px; line-height: 1.45;
-    white-space: pre; overflow-x: auto; tab-size: 4; max-height: 360px; overflow-y: auto;
+  .bubble-text a { color: var(--primary); text-decoration: underline; }
+
+  .code-block {
+    background: var(--code-bg);
+    border: 1px solid var(--outline);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-x: auto;
+    white-space: pre;
+    margin-top: 2px;
   }
-  .chat-img-wrap { margin-top: 6px; }
-  .chat-img {
-    display: block; max-width: 100%; max-height: 300px; border: 1px solid var(--line);
-    background: var(--bg); object-fit: contain;
+
+  .attach-box {
+    margin-top: 8px;
+    padding: 9px 10px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
-  .chat-audio { width: 100%; max-width: 340px; height: 36px; margin-top: 6px; }
-  .media-bar { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
-  .copy-help {
-    display: none; margin-top: 6px; padding: 7px 9px; background: var(--panel);
-    border: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--ink);
+  .attach-img {
+    max-width: 100%;
+    max-height: 240px;
+    border-radius: 9px;
+    object-fit: contain;
+    cursor: zoom-in;
+    background: var(--bg);
   }
-  .hint { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 4px; }
-  .err { color: var(--accent); font-family: var(--mono); font-size: 12px; margin-top: 8px; }
-  @media print {
-    header, #lockBox, .col-left, .resizer, .chat-controls, #chatUploadNote, .row, .hint, .ghost, .media-bar, .copy-help { display: none !important; }
-    body, main, .col-right, .pane, .chat-feed { display: block !important; height: auto !important; overflow: visible !important; border: none !important; }
+  .attach-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .attach-audio { width: 100%; height: 34px; }
+
+  .chat-empty {
+    margin: auto;
+    text-align: center;
+    max-width: 380px;
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 18px;
+    padding: 20px 22px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.55;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .composer-wrap {
+    padding: 10px 15px 12px;
+    background: var(--surface);
+    border-top: 1px solid var(--outline);
+  }
+  .composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .attach-plus-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1.5px solid var(--outline);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s;
+  }
+  .attach-plus-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+
+  .composer-input {
+    flex: 1;
+    min-height: 44px;
+    max-height: 150px;
+    resize: none;
+    border-radius: 22px;
+    border: 1.5px solid var(--outline);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+    padding: 10px 16px;
+    outline: none;
+    transition: border-color 0.16s, box-shadow 0.16s;
+  }
+  .composer-input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+  }
+
+  .send-btn {
+    height: 44px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 999px;
+    background: var(--primary);
+    color: #fff;
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: 13.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    transition: background 0.15s, transform 0.12s;
+  }
+  .send-btn:hover { background: var(--primary-hover); }
+  .send-btn:active { transform: scale(0.96); }
+
+  .composer-hint {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    padding-left: 4px;
+  }
+
+  #lightbox {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(4px);
+    z-index: 90;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 14px;
+    padding: 20px;
+  }
+  #lightbox.open { display: flex; }
+  #lightbox img {
+    max-width: 92vw;
+    max-height: 80vh;
+    border-radius: 16px;
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+  }
+  .lb-bar { display: flex; gap: 10px; }
+
+  #toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    opacity: 0;
+    pointer-events: none;
+    background: #181816;
+    color: #FAF8F4;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 9px 18px;
+    border-radius: 999px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+    transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 100;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 920px) {
+    .workspace, .workspace.mode-files, .workspace.mode-split, .workspace.mode-chat {
+      grid-template-columns: 1fr;
+      overflow-y: auto;
+    }
+    .chat-pane { min-height: 520px; }
   }
 </style>
 </head>
 <body>
-<header>
-  <div class="brand"><span class="dot"></span>GRAVITON DROP // PC LINK</div>
-  <div class="hdr-right">
-    <button class="ghost" id="layFiles">FILES WIDE</button>
-    <button class="ghost active" id="laySplit">SPLIT</button>
-    <button class="ghost" id="layChat">CHAT WIDE</button>
-    <span class="status" id="urlChip"></span>
-    <button class="ghost" id="copyUrlBtn">
-      <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11"/><path d="M5 15H4V4h11v1"/></svg>COPY URL
-    </button>
-    <div class="status" id="deviceLabel">LOCKED</div>
-  </div>
-</header>
 
-<section id="lockBox">
-  <h2>Enter 4-Digit Phone PIN</h2>
-  <p>Check your Graviton Drop phone screen for the active PIN. 100% offline over local Wi-Fi.</p>
-  <div class="row">
-    <input id="pinInput" type="text" maxlength="4" placeholder="0000" style="flex:1;" autofocus />
-    <button class="accent" id="unlockBtn">CONNECT</button>
+<div id="pinGate">
+  <div class="pin-card">
+    <div class="pin-brand">
+      <span class="brand-mark">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+      </span>
+      <span class="brand-name" style="font-size:17px;">Graviton Drop</span>
+      <span class="brand-tag">PC Link</span>
+    </div>
+    <h1>Connect to Your Phone</h1>
+    <p class="pin-sub">Enter the 4-digit PIN shown on Graviton Drop to start offline Wi-Fi transfers &amp; live chat.</p>
+    <div class="pin-client-pill" id="pinClientBadge">Detecting browser...</div>
+    <input id="pinInput" class="pin-input" type="tel" maxlength="4" inputmode="numeric" placeholder="••••" autocomplete="off" />
+    <button id="connectBtn" class="pin-btn">Connect</button>
+    <div id="pinErr" class="pin-err"></div>
   </div>
-  <div class="err" id="pinErr"></div>
-</section>
+</div>
 
-<main id="app">
-  <div class="col-left" id="leftPane">
-    <section class="pane">
-      <div class="pane-title">
-        <span>Send Laptop to Phone</span>
-        <span>Ctrl+V pastes screenshot</span>
+<div id="appShell">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+      </span>
+      <span class="brand-name">Graviton Drop</span>
+      <span class="brand-tag">PC Link</span>
+    </div>
+
+    <div class="topbar-right">
+      <div class="seg-group" role="group" aria-label="Workspace Layout">
+        <button class="pill-btn" data-mode="files">Files</button>
+        <button class="pill-btn active" data-mode="split">Split</button>
+        <button class="pill-btn" data-mode="chat">Chat</button>
       </div>
-      <div class="drop" id="dropZone">
-        <div class="drop-plus" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+
+      <button id="themeBtn" class="pill-btn" title="Switch Theme"></button>
+
+      <button id="copyUrlBtn" class="pill-btn">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span id="copyUrlLabel">Copy Link</span>
+      </button>
+
+      <div class="status-pill" id="linkedBadge" title="Connected Android device">
+        <span class="live-dot"></span>
+        <span class="status-text" id="linkedName">Connected</span>
+      </div>
+    </div>
+  </header>
+
+  <main id="workspace" class="workspace mode-split">
+    <section class="left-pane">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Send to Phone</span>
+          <span class="card-meta">Ctrl + V pastes screenshot</span>
         </div>
-        <strong>Drop files here or click to pick</strong>
-        <span>Or press Ctrl + V anywhere to beam a screenshot instantly</span>
+        <div id="dropZone" class="drop-zone">
+          <div class="plus-circle">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </div>
+          <div class="drop-title">Drop files here or click to browse</div>
+          <div class="drop-sub">Press Ctrl + V anywhere to beam a screenshot straight to your phone</div>
+        </div>
+        <div id="uploadProgress" class="upload-progress">
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;">
+            <span id="uploadName">Uploading...</span>
+            <span id="uploadPct" style="font-family:var(--mono);color:var(--primary);">0%</span>
+          </div>
+          <div class="upload-bar-track"><div id="uploadFill" class="upload-bar-fill"></div></div>
+        </div>
         <input id="fileInput" type="file" multiple hidden />
       </div>
-      <div class="meter" id="meter"><div id="meterFill"></div></div>
-      <div id="uploadNote"></div>
-    </section>
 
-    <section class="pane">
-      <div class="pane-title">
-        <span>Files Ready from Phone</span>
-        <span id="phoneCount">0 files</span>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Ready from Phone</span>
+          <span id="phoneCount" class="card-meta">0 files</span>
+        </div>
+        <div id="phoneFilesList" class="file-list">
+          <div class="empty-note">Files, photos, and voice notes shared from your phone appear here and in chat.</div>
+        </div>
       </div>
-      <div class="list" id="phoneFiles"></div>
-    </section>
 
-    <section class="pane">
-      <div class="pane-title">
-        <span>Saved on Phone (Downloads/GravitonDrop)</span>
-        <span id="recvCount">0 files</span>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Saved on Phone</span>
+          <span id="recvCount" class="card-meta">0 files</span>
+        </div>
+        <div id="recvFilesList" class="file-list">
+          <div class="empty-note">Files saved to Downloads/GravitonDrop appear here for quick re-download.</div>
+        </div>
       </div>
-      <div class="list" id="recvFiles"></div>
     </section>
-  </div>
 
-  <div class="resizer" id="resizer" title="Drag to stretch Send/Receive and Chat windows"></div>
+    <section class="chat-pane">
+      <div class="contact-header">
+        <div class="contact-left">
+          <div id="contactAvatar" class="contact-avatar type-laptop"></div>
+          <div class="contact-info">
+            <div class="contact-title-row">
+              <span id="contactName" class="contact-name">Main Chat</span>
+              <span id="contactTypeTag" class="contact-type-tag">Laptop Browser</span>
+            </div>
+          </div>
+        </div>
+        <div class="chat-switcher-row">
+          <select id="chatSelect" class="clean-select" title="Switch device or chat thread"></select>
+          <button id="newChatBtn" class="pill-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            New
+          </button>
+          <button id="delChatBtn" class="pill-btn danger">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+            Delete
+          </button>
+        </div>
+      </div>
 
-  <div class="col-right">
-    <section class="pane fill">
-      <div class="pane-title">
-        <span>Live Chat &amp; Media Clipboard</span>
-        <span style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
-          <select id="retSelect" title="Auto-delete old chats">
+      <div class="chat-tools">
+        <div class="search-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="searchInput" type="text" placeholder="Search messages, code, or files..." />
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <select id="retSelect" class="clean-select" title="Auto-Delete Old Chats">
             <option value="DAYS_3">Auto-Delete: 3 Days</option>
             <option value="DAYS_10">Auto-Delete: 10 Days</option>
             <option value="DAYS_15">Auto-Delete: 15 Days</option>
             <option value="MONTH_1">Auto-Delete: 1 Month</option>
             <option value="MONTH_3">Auto-Delete: 3 Months</option>
             <option value="MONTH_6">Auto-Delete: 6 Months</option>
-            <option value="NEVER">Auto-Delete: Never</option>
+            <option value="NEVER" selected>Auto-Delete: Never</option>
           </select>
-          <button class="ghost" id="expTxtBtn">.TXT</button>
-          <button class="ghost" id="expHtmlBtn">.HTML</button>
-          <button class="ghost" id="expPdfBtn">.PDF</button>
-        </span>
-      </div>
-
-      <div class="chat-controls">
-        <select id="chatSelect" title="Switch chat session"></select>
-        <button class="ghost" id="newChatBtn">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New
-        </button>
-        <button class="ghost" id="delChatBtn" title="Delete current chat">
-          <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Delete
-        </button>
-        <div class="search-wrap">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.8-4.8"/></svg>
-          <input id="searchInput" type="text" placeholder="Search chat, code, or file..." />
+          <button class="pill-btn" id="expTxt">.TXT</button>
+          <button class="pill-btn" id="expHtml">.HTML</button>
+          <button class="pill-btn" id="expPdf">.PDF</button>
         </div>
       </div>
 
-      <div class="chat-feed" id="chatFeed"></div>
-      <div id="chatUploadNote"></div>
-
-      <div class="row">
-        <button class="attach-btn" id="chatAttachBtn" type="button" title="Pick &amp; send files from laptop">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-        <textarea id="chatInput" placeholder="Paste HTML, Java, CSS, C++, Kotlin code or type a message..."></textarea>
-        <button class="accent" id="sendChatBtn">
-          <svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>SEND
-        </button>
+      <div id="chatFeed" class="chat-feed">
+        <div class="chat-empty">Paste code, drop screenshots, or send a message to sync live with your phone.</div>
       </div>
-      <div class="hint">Enter sends · Shift+Enter new line · Click + or drop files into chat to beam directly to phone</div>
+
+      <div class="composer-wrap">
+        <div class="composer-row">
+          <button id="chatAttachBtn" class="attach-plus-btn" title="Attach files to chat">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <textarea id="msgInput" class="composer-input" rows="1" placeholder="Type a message, paste code, or drop files here..."></textarea>
+          <button id="sendBtn" class="send-btn">
+            Send
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
+        <div class="composer-hint">Enter sends · Shift+Enter new line · Click + or drag files directly into chat</div>
+      </div>
     </section>
+  </main>
+</div>
+
+<div id="lightbox">
+  <img id="lbImg" alt="Preview" />
+  <div class="lb-bar">
+    <a id="lbDl" class="pill-btn primary" download>Download Original</a>
+    <button id="lbClose" class="pill-btn">Close</button>
   </div>
-</main>
+</div>
+
+<div id="toast"></div>
 
 <script>
-let PIN = sessionStorage.getItem("graviton_pin") || "";
-let lastStateHash = "";
-let lastData = null;
-let pendingQueue = [];
-let uploading = false;
-let chatNoteTimer = null;
-
-const $ = id => document.getElementById(id);
-const fmtSize = b => b < 1024 ? b + " B" : b < 1048576 ? (b/1024).toFixed(1) + " KB" : (b/1048576).toFixed(1) + " MB";
-const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const looksLikeCode = s => s.includes("\n") || /[<>{};]|#include|function |class |public |const |import /.test(s);
-
-const DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-function dayKey(d) { return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
-function formatDateDivider(epochMs) {
-  const d = new Date(epochMs || Date.now());
-  const now = new Date();
-  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  const full = `${DAYS[d.getDay()]}, ${String(d.getDate()).padStart(2,"0")} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
-  const k = dayKey(d);
-  if (k === dayKey(now)) return `Today · ${full}`;
-  if (k === dayKey(yest)) return `Yesterday · ${full}`;
-  return full;
-}
-
-function setUploadStatus(msg, autoHideChatMs = 0) {
-  $("uploadNote").textContent = msg;
-  const cn = $("chatUploadNote");
-  if (chatNoteTimer) { clearTimeout(chatNoteTimer); chatNoteTimer = null; }
-  if (msg) {
-    cn.textContent = msg;
-    cn.style.display = "block";
-    if (autoHideChatMs > 0) {
-      chatNoteTimer = setTimeout(() => { cn.style.display = "none"; }, autoHideChatMs);
+(() => {
+  function getOrCreateClientId() {
+    let id = localStorage.getItem('gdrop_client_id');
+    if (!id) {
+      id = (crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 10) : Math.random().toString(16).slice(2, 12));
+      localStorage.setItem('gdrop_client_id', id);
     }
-  } else {
-    cn.style.display = "none";
+    return id;
   }
-}
 
-$("urlChip").textContent = window.location.origin;
+  function detectClientName() {
+    const ua = navigator.userAgent || '';
+    let browser = 'Browser';
+    if (/Edg\//i.test(ua)) browser = 'Edge';
+    else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+    else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+    else if (/Safari\//i.test(ua)) browser = 'Safari';
 
-function setSplitWidth(pct) {
-  const clamped = Math.max(18, Math.min(80, pct));
-  $("leftPane").style.flex = `0 0 ${clamped}%`;
-  localStorage.setItem("graviton_split_pct", String(clamped));
-  [$("layFiles"), $("laySplit"), $("layChat")].forEach(b => b.classList.remove("active"));
-  if (clamped >= 62) $("layFiles").classList.add("active");
-  else if (clamped <= 32) $("layChat").classList.add("active");
-  else $("laySplit").classList.add("active");
-}
-const savedSplit = Number(localStorage.getItem("graviton_split_pct"));
-if (savedSplit >= 18 && savedSplit <= 80) setSplitWidth(savedSplit);
+    let os = 'PC';
+    if (/Windows/i.test(ua)) os = 'Windows PC';
+    else if (/Macintosh|Mac OS/i.test(ua)) os = 'Mac';
+    else if (/CrOS/i.test(ua)) os = 'Chromebook';
+    else if (/Android/i.test(ua)) os = 'Android Browser';
+    else if (/iPhone|iPad/i.test(ua)) os = 'iOS Browser';
+    else if (/Linux/i.test(ua)) os = 'Linux PC';
 
-$("layFiles").onclick = () => setSplitWidth(68);
-$("laySplit").onclick = () => setSplitWidth(42);
-$("layChat").onclick = () => setSplitWidth(25);
-
-let dragging = false;
-$("resizer").addEventListener("mousedown", e => {
-  dragging = true;
-  $("resizer").classList.add("dragging");
-  document.body.style.cursor = "col-resize";
-  e.preventDefault();
-});
-window.addEventListener("mousemove", e => {
-  if (!dragging) return;
-  const rect = $("app").getBoundingClientRect();
-  setSplitWidth(((e.clientX - rect.left) / rect.width) * 100);
-});
-window.addEventListener("mouseup", () => {
-  if (!dragging) return;
-  dragging = false;
-  $("resizer").classList.remove("dragging");
-  document.body.style.cursor = "";
-});
-
-function flashBtn(btn, msg, ms = 1400) {
-  const old = btn.innerHTML;
-  btn.textContent = msg;
-  setTimeout(() => btn.innerHTML = old, ms);
-}
-
-function copyText(text, btn) {
-  const done = () => flashBtn(btn, "COPIED");
-  if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
-  } else { fallbackCopy(text, done); }
-}
-function fallbackCopy(text, done) {
-  const ta = document.createElement("textarea");
-  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-  document.body.appendChild(ta); ta.select();
-  try { document.execCommand("copy"); done(); } finally { document.body.removeChild(ta); }
-}
-
-// Writes TRUE PNG bitmap pixels to Windows Clipboard (never broken HTML tags!)
-async function copyImageToClipboard(imgEl, btn, helpEl) {
-  if (!imgEl || !imgEl.complete || imgEl.naturalWidth === 0) {
-    flashBtn(btn, "LOADING...");
-    return;
+    return `${browser} - ${os}`;
   }
-  if (window.isSecureContext && navigator.clipboard && window.ClipboardItem) {
+
+  const CLIENT_ID = getOrCreateClientId();
+  const CLIENT_NAME = detectClientName();
+
+  let PIN = sessionStorage.getItem('gdrop_pin') || '';
+  let state = {
+    device: 'Phone',
+    activeChatId: '',
+    activeChatTitle: 'Main Chat',
+    activeChatDeviceType: 'LAPTOP',
+    retention: 'NEVER',
+    chats: [],
+    messages: [],
+    phoneFiles: [],
+    receivedFiles: []
+  };
+
+  let pollTimer = null;
+  let lastChatsSig = '';
+  let lastMsgsSig = '';
+  let lastFilesSig = '';
+  let lastRecvSig = '';
+  let toastTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  const pinGate = $('pinGate');
+  const appShell = $('appShell');
+  const pinInput = $('pinInput');
+  const pinErr = $('pinErr');
+  const chatFeed = $('chatFeed');
+  const msgInput = $('msgInput');
+  const fileInput = $('fileInput');
+  const dropZone = $('dropZone');
+  const searchInput = $('searchInput');
+  const chatSelect = $('chatSelect');
+  const retSelect = $('retSelect');
+  const workspace = $('workspace');
+
+  $('pinClientBadge').textContent = `This browser: ${CLIENT_NAME}`;
+
+  const MOON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+  const SUN_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('gdrop_theme', theme);
+    $('themeBtn').innerHTML = theme === 'dark' ? `${SUN_SVG}<span>Light</span>` : `${MOON_SVG}<span>Dark</span>`;
+  }
+  applyTheme(localStorage.getItem('gdrop_theme') || 'light');
+  $('themeBtn').addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') || 'light';
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+  });
+
+  function showToast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  function cleanLabel(str) {
+    return String(str || '').replace(/\uFFFD/g, '-').replace(/\s+-\s+/g, ' - ').trim();
+  }
+
+  function authHeaders(extra = {}) {
+    return Object.assign({
+      'X-Beam-Pin': PIN,
+      'X-Client-Id': CLIENT_ID,
+      'X-Client-Name': CLIENT_NAME
+    }, state.activeChatId ? { 'X-Chat-Id': state.activeChatId } : {}, extra);
+  }
+
+  async function apiPost(path, body = {}) {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body)
+    });
+    if (res.status === 401) { handleAuthLost(); throw new Error('Session expired'); }
+    return res.json();
+  }
+
+  function handleAuthLost() {
+    clearInterval(pollTimer);
+    pollTimer = null;
+    sessionStorage.removeItem('gdrop_pin');
+    PIN = '';
+    appShell.style.display = 'none';
+    pinGate.style.display = 'flex';
+    pinErr.textContent = 'Session ended or PIN changed. Enter the current PIN.';
+    pinInput.focus();
+  }
+
+  async function tryConnect(candidatePin) {
+    const clean = (candidatePin || '').trim();
+    if (clean.length < 4) { pinErr.textContent = 'Enter the 4-digit PIN from your phone.'; return; }
+    PIN = clean;
+    pinErr.textContent = '';
     try {
-      const canvas = document.createElement("canvas");
-      canvas.width = imgEl.naturalWidth;
-      canvas.height = imgEl.naturalHeight;
-      canvas.getContext("2d").drawImage(imgEl, 0, 0);
-      const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      flashBtn(btn, "PNG COPIED!");
+      const res = await fetch('/api/ping', { headers: authHeaders() });
+      if (!res.ok) throw new Error('Invalid PIN');
+      const data = await res.json();
+      sessionStorage.setItem('gdrop_pin', PIN);
+      if (data.activeChatId) state.activeChatId = data.activeChatId;
+      pinGate.style.display = 'none';
+      appShell.style.display = 'flex';
+      await refreshState(true);
+      clearInterval(pollTimer);
+      pollTimer = setInterval(() => refreshState(false), 1400);
+      msgInput.focus();
+    } catch (e) {
+      PIN = '';
+      sessionStorage.removeItem('gdrop_pin');
+      pinErr.textContent = 'Incorrect PIN or phone server offline.';
+      pinInput.select();
+    }
+  }
+
+  $('connectBtn').addEventListener('click', () => tryConnect(pinInput.value));
+  pinInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') tryConnect(pinInput.value);
+  });
+
+  if (PIN.length === 4) {
+    pinInput.value = PIN;
+    tryConnect(PIN);
+  } else {
+    pinInput.focus();
+  }
+
+  document.querySelectorAll('.seg-group .pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.seg-group .pill-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      workspace.className = 'workspace mode-' + btn.dataset.mode;
+    });
+  });
+
+  $('copyUrlBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      const b = $('copyUrlBtn');
+      $('copyUrlLabel').textContent = 'Copied';
+      b.classList.add('success');
+      setTimeout(() => { $('copyUrlLabel').textContent = 'Copy Link'; b.classList.remove('success'); }, 1300);
+    } catch (_) {
+      showToast(window.location.origin);
+    }
+  });
+
+  function esc(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatBytes(b) {
+    const n = Number(b) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+
+  function looksLikeCode(txt) {
+    return txt.includes('\n') || /[<>{};]|#include|function |class |public |const |import /.test(txt);
+  }
+
+  function linkifyEscaped(escapedText) {
+    return escapedText.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  }
+
+  function formatDateHeader(epochMs) {
+    const d = new Date(epochMs || Date.now());
+    const now = new Date();
+    const yest = new Date();
+    yest.setDate(now.getDate() - 1);
+    const full = d.toLocaleDateString(undefined, { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' });
+    if (d.toDateString() === now.toDateString()) return `Today · ${full}`;
+    if (d.toDateString() === yest.toDateString()) return `Yesterday · ${full}`;
+    return full;
+  }
+
+  function deviceIconSvg(type) {
+    if (type === 'LAPTOP') {
+      return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>';
+    }
+    if (type === 'PHONE') {
+      return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
+    }
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  }
+
+  function resolveSenderType(m) {
+    const explicit = (m.senderType || '').toUpperCase();
+    if (explicit === 'SELF' || explicit === 'LAPTOP' || explicit === 'PHONE') return explicit;
+    const s = (m.sender || '').trim().toUpperCase();
+    if (s === 'PHONE' || s === 'YOU' || s === 'ME') return 'SELF';
+    if (s === 'LAPTOP' || s === 'PC' || s === 'BROWSER') return 'LAPTOP';
+    return 'PHONE';
+  }
+
+  async function refreshState(forceScroll) {
+    try {
+      const res = await fetch('/api/state', { headers: authHeaders() });
+      if (res.status === 401) { handleAuthLost(); return; }
+      if (!res.ok) return;
+      state = await res.json();
+
+      const devLabel = cleanLabel(state.device || 'Phone');
+      $('linkedName').textContent = `Connected · ${devLabel}`;
+      $('linkedBadge').title = `Connected to ${devLabel}`;
+      if (state.retention) retSelect.value = state.retention;
+
+      renderHeaderAndChats();
+      renderPhoneFiles();
+      renderReceivedFiles();
+      renderMessages(forceScroll);
+    } catch (_) {
+      // Quiet retry on transient Wi-Fi blip
+    }
+  }
+
+  function renderHeaderAndChats() {
+    const devType = (state.activeChatDeviceType || 'GENERAL').toUpperCase();
+    const avatar = $('contactAvatar');
+    avatar.className = 'contact-avatar ' + (devType === 'LAPTOP' ? 'type-laptop' : devType === 'PHONE' ? 'type-phone' : '');
+    avatar.innerHTML = deviceIconSvg(devType);
+    $('contactName').textContent = cleanLabel(state.activeChatTitle || 'Main Chat');
+    $('contactTypeTag').textContent = devType === 'LAPTOP' ? 'Laptop Browser' : devType === 'PHONE' ? 'Mobile Device' : 'Custom Chat';
+
+    const sig = JSON.stringify({ active: state.activeChatId, chats: state.chats });
+    if (sig === lastChatsSig) return;
+    lastChatsSig = sig;
+
+    chatSelect.innerHTML = (state.chats || []).map(c => {
+      const prefix = c.deviceType === 'LAPTOP' ? 'PC · ' : c.deviceType === 'PHONE' ? 'Phone · ' : '';
+      return `<option value="${esc(c.id)}" ${c.id === state.activeChatId ? 'selected' : ''}>${esc(prefix + cleanLabel(c.title))}</option>`;
+    }).join('');
+  }
+
+  function renderPhoneFiles() {
+    const files = state.phoneFiles || [];
+    const sig = JSON.stringify(files);
+    if (sig === lastFilesSig) return;
+    lastFilesSig = sig;
+
+    $('phoneCount').textContent = `${files.length} file${files.length === 1 ? '' : 's'}`;
+    const list = $('phoneFilesList');
+    if (!files.length) {
+      list.innerHTML = '<div class="empty-note">Files, photos, and voice notes shared from your phone appear here and in chat.</div>';
       return;
-    } catch {}
-  }
-  // On plain HTTP without Edge flag enabled, show honest guidance instead of polluting clipboard
-  flashBtn(btn, "USE RIGHT-CLICK", 1800);
-  if (helpEl) helpEl.style.display = "block";
-}
-
-$("copyUrlBtn").onclick = () => copyText(window.location.origin + (PIN ? "  PIN: " + PIN : ""), $("copyUrlBtn"));
-
-async function apiPost(path, payload) {
-  if (!PIN) return;
-  await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Beam-Pin": PIN },
-    body: JSON.stringify(payload || {})
-  });
-  lastStateHash = "";
-  pollState();
-}
-
-async function tryUnlock(code) {
-  $("pinErr").textContent = "";
-  try {
-    const res = await fetch("/api/ping", { headers: { "X-Beam-Pin": code } });
-    if (!res.ok) { $("pinErr").textContent = "Wrong PIN. Check your phone screen."; return; }
-    const data = await res.json();
-    PIN = code;
-    sessionStorage.setItem("graviton_pin", PIN);
-    $("deviceLabel").textContent = "LINKED // " + data.device.toUpperCase();
-    $("lockBox").style.display = "none";
-    $("app").style.display = "flex";
-    pollState();
-    setInterval(pollState, 1000);
-  } catch { $("pinErr").textContent = "Phone unreachable. Ensure Graviton Drop PC Link is active."; }
-}
-
-function renderMessages(data) {
-  const q = $("searchInput").value.trim().toLowerCase();
-  const list = q ? data.messages.filter(m => m.text.toLowerCase().includes(q) || (m.fileName || "").toLowerCase().includes(q)) : data.messages;
-  const feed = $("chatFeed");
-  const wasNearBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 90;
-
-  let lastDay = "";
-  let html = "";
-  for (const m of list) {
-    const dk = dayKey(new Date(m.epochMs || Date.now()));
-    if (dk !== lastDay) {
-      lastDay = dk;
-      html += `<div class="date-pill">${esc(formatDateDivider(m.epochMs))}</div>`;
     }
-
-    const mime = (m.mimeType || "").toLowerCase();
-    const hasFile = !!m.fileId;
-    const inlineUrl = hasFile ? `/api/download?id=${encodeURIComponent(m.fileId)}&pin=${encodeURIComponent(PIN)}&inline=1` : "";
-    const dlUrl = hasFile ? `/api/download?id=${encodeURIComponent(m.fileId)}&pin=${encodeURIComponent(PIN)}` : "";
-
-    let mediaHtml = "";
-    if (hasFile && mime.startsWith("image/")) {
-      mediaHtml = `
-        <div class="chat-img-wrap">
-          <img class="chat-img" id="img_${esc(m.id)}" src="${inlineUrl}" alt="${esc(m.fileName || 'image')}" onerror="this.parentElement.style.display='none'" />
-          <div class="media-bar">
-            <button class="accent" data-copy-img="img_${esc(m.id)}" data-help-id="help_${esc(m.id)}">COPY IMAGE</button>
-            <a class="dl" href="${dlUrl}" download>SAVE FILE</a>
-            <span class="item-meta">${window.isSecureContext ? '1-click PNG copy ready' : 'Right-click image → Copy image'}</span>
-          </div>
-          <div class="copy-help" id="help_${esc(m.id)}">
-            <strong>Quick Fix:</strong> Right-click the image above &rarr; <b>Copy image</b> (pastes straight into Gemini/WhatsApp now).<br/>
-            To unlock 1-click button forever on HTTP: open <code>edge://flags/#unsafely-treat-insecure-origin-as-secure</code>, add <code>${esc(window.location.origin)}</code>, enable &amp; relaunch Edge.
-            <button class="ghost" style="margin-left:6px;" data-copy-flag="1">COPY FLAG URL</button>
-          </div>
-        </div>`;
-    } else if (hasFile && mime.startsWith("audio/")) {
-      mediaHtml = `
-        <div class="chat-img-wrap">
-          <audio class="chat-audio" controls preload="metadata" src="${inlineUrl}"></audio>
-          <div class="media-bar">
-            <a class="dl" href="${dlUrl}" download>SAVE AUDIO</a>
-          </div>
-        </div>`;
-    } else if (hasFile) {
-      mediaHtml = `<div class="media-bar"><a class="dl" href="${dlUrl}" download>DOWNLOAD FILE</a></div>`;
-    }
-
-    const isCode = !hasFile && looksLikeCode(m.text);
-    const bodyHtml = isCode
-      ? `<pre class="bubble-code">${esc(m.text)}</pre>`
-      : `<div class="bubble-text">${esc(m.text)}</div>`;
-
-    html += `
-      <div class="bubble ${m.sender === 'LAPTOP' ? 'me' : ''}">
-        <div class="bubble-head">
-          <span>${m.sender} · ${m.timestamp}${isCode ? ' · CODE' : ''}</span>
-          <span style="display:flex;gap:4px;">
-            ${!hasFile ? `<button class="ghost" data-copy-id="${esc(m.id)}">COPY</button>` : ''}
-            <button class="ghost" data-del-id="${esc(m.id)}" title="Delete message">×</button>
-          </span>
+    list.innerHTML = files.map(f => `
+      <div class="file-row">
+        <div class="file-meta">
+          <div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div>
+          <div class="file-sub">${formatBytes(f.size)}</div>
         </div>
-        ${bodyHtml}
-        ${mediaHtml}
-      </div>`;
+        <a class="pill-btn primary" style="padding:5px 11px;font-size:11.5px;" href="/api/download?id=${encodeURIComponent(f.id)}&pin=${encodeURIComponent(PIN)}" download>Download</a>
+      </div>
+    `).join('');
   }
 
-  feed.innerHTML = html || `<div class="item-meta">${q ? 'No matches for "' + esc(q) + '".' : 'No messages yet. Paste code, click + to pick files, or press Ctrl+V for a screenshot.'}</div>`;
+  function renderReceivedFiles() {
+    const files = state.receivedFiles || [];
+    const sig = JSON.stringify(files);
+    if (sig === lastRecvSig) return;
+    lastRecvSig = sig;
 
-  feed.querySelectorAll("button[data-copy-id]").forEach(b => {
-    b.onclick = () => {
-      const msg = data.messages.find(x => x.id === b.dataset.copyId);
-      if (msg) copyText(msg.text, b);
-    };
-  });
-  feed.querySelectorAll("button[data-copy-img]").forEach(b => {
-    b.onclick = () => copyImageToClipboard($(b.dataset.copyImg), b, $(b.dataset.helpId));
-  });
-  feed.querySelectorAll("button[data-copy-flag]").forEach(b => {
-    b.onclick = () => copyText("edge://flags/#unsafely-treat-insecure-origin-as-secure", b);
-  });
-  feed.querySelectorAll("button[data-del-id]").forEach(b => {
-    b.onclick = () => apiPost("/api/chat/delete-msg", { id: b.dataset.delId });
-  });
-  if (wasNearBottom) feed.scrollTop = feed.scrollHeight;
-}
-
-async function pollState() {
-  if (!PIN) return;
-  try {
-    const res = await fetch("/api/state", { headers: { "X-Beam-Pin": PIN } });
-    if (!res.ok) return;
-    const raw = await res.text();
-    if (raw === lastStateHash) return;
-    lastStateHash = raw;
-    const data = JSON.parse(raw);
-    lastData = data;
-
-    const sel = $("chatSelect");
-    sel.innerHTML = data.chats.map(c =>
-      `<option value="${esc(c.id)}" ${c.id === data.activeChatId ? 'selected' : ''}>${esc(c.title)}</option>`
-    ).join("");
-    if (data.retention) $("retSelect").value = data.retention;
-
-    $("phoneCount").textContent = data.phoneFiles.length + " files";
-    $("phoneFiles").innerHTML = data.phoneFiles.length
-      ? data.phoneFiles.map(f => `
-          <div class="item">
-            <div class="item-info"><div class="item-name">${esc(f.name)}</div><div class="item-meta">${fmtSize(f.size)} · ${esc(f.mime)}</div></div>
-            <a class="dl" href="/api/download?id=${encodeURIComponent(f.id)}&pin=${encodeURIComponent(PIN)}" download>DOWNLOAD</a>
-          </div>`).join("")
-      : `<div class="item-meta">Files, photos, and voice notes from your phone appear here and in chat.</div>`;
-
-    $("recvCount").textContent = data.receivedFiles.length + " files";
-    $("recvFiles").innerHTML = data.receivedFiles.length
-      ? data.receivedFiles.map(f => `
-          <div class="item">
-            <div class="item-info"><div class="item-name">${esc(f.name)}</div><div class="item-meta">${fmtSize(f.size)} · ${f.timestamp}</div></div>
-            <span class="item-meta">SAVED</span>
-          </div>`).join("")
-      : `<div class="item-meta">Files sent from laptop appear here.</div>`;
-
-    renderMessages(data);
-  } catch {}
-}
-
-function enqueueFiles(files) {
-  const list = Array.from(files || []);
-  if (!list.length || !PIN) return;
-  pendingQueue.push(...list);
-  if (!uploading) processQueue();
-}
-
-function processQueue() {
-  if (!pendingQueue.length) {
-    uploading = false;
-    $("meter").style.display = "none";
-    lastStateHash = "";
-    pollState();
-    return;
-  }
-  uploading = true;
-  const file = pendingQueue.shift();
-  const start = performance.now();
-  $("meter").style.display = "block";
-  $("meterFill").style.width = "0%";
-  setUploadStatus(`Sending ${file.name} (${fmtSize(file.size)})...`);
-
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/api/upload?name=" + encodeURIComponent(file.name));
-  xhr.setRequestHeader("X-Beam-Pin", PIN);
-  xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
-  xhr.upload.onprogress = e => {
-    if (e.lengthComputable) {
-      const pct = Math.round((e.loaded / e.total) * 100);
-      const sec = Math.max(0.05, (performance.now() - start) / 1000);
-      const mbps = ((e.loaded / 1048576) / sec).toFixed(1);
-      $("meterFill").style.width = pct + "%";
-      setUploadStatus(`${file.name} · ${pct}% · ${mbps} MB/s`);
+    $('recvCount').textContent = `${files.length} file${files.length === 1 ? '' : 's'}`;
+    const list = $('recvFilesList');
+    if (!files.length) {
+      list.innerHTML = '<div class="empty-note">Files saved to Downloads/GravitonDrop appear here for quick re-download.</div>';
+      return;
     }
-  };
-  xhr.onload = () => {
-    const msg = xhr.status === 200 ? `Sent ${file.name} to Downloads/GravitonDrop` : `Failed: ${xhr.responseText}`;
-    setUploadStatus(msg, pendingQueue.length ? 0 : 2800);
-    processQueue();
-  };
-  xhr.onerror = () => {
-    setUploadStatus("Connection error sending " + file.name, 3500);
-    processQueue();
-  };
-  xhr.send(file);
-}
-
-async function sendChat() {
-  const raw = $("chatInput").value;
-  if (!raw.trim() || !PIN) return;
-  $("chatInput").value = "";
-  await apiPost("/api/chat", { text: raw });
-}
-
-$("chatSelect").onchange = () => apiPost("/api/chat/switch", { id: $("chatSelect").value });
-$("newChatBtn").onclick = () => {
-  const name = prompt("Optional title for new chat (leave blank for timestamp):");
-  if (name !== null) apiPost("/api/chat/new", { title: name });
-};
-$("delChatBtn").onclick = () => {
-  if (confirm("Delete the current chat thread permanently?")) apiPost("/api/chat/delete", {});
-};
-$("retSelect").onchange = () => apiPost("/api/chat/retention", { retention: $("retSelect").value });
-$("searchInput").oninput = () => { if (lastData) renderMessages(lastData); };
-
-$("expTxtBtn").onclick = () => { if (PIN) window.open("/api/export?format=txt&pin=" + encodeURIComponent(PIN)); };
-$("expHtmlBtn").onclick = () => { if (PIN) window.open("/api/export?format=html&pin=" + encodeURIComponent(PIN)); };
-$("expPdfBtn").onclick = () => window.print();
-
-$("unlockBtn").onclick = () => tryUnlock($("pinInput").value.trim());
-$("pinInput").onkeydown = e => { if (e.key === "Enter") tryUnlock($("pinInput").value.trim()); };
-$("sendChatBtn").onclick = sendChat;
-$("chatAttachBtn").onclick = () => $("fileInput").click();
-$("chatInput").onkeydown = e => {
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    sendChat();
+    list.innerHTML = files.map(f => `
+      <div class="file-row">
+        <div class="file-meta">
+          <div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div>
+          <div class="file-sub">${f.senderAlias ? esc(cleanLabel(f.senderAlias)) + ' · ' : ''}${formatBytes(f.size)} · ${esc(f.timestamp)}</div>
+        </div>
+        <a class="pill-btn" style="padding:5px 11px;font-size:11.5px;" href="/api/download?id=${encodeURIComponent(f.id)}&pin=${encodeURIComponent(PIN)}" download>Save</a>
+      </div>
+    `).join('');
   }
-};
 
-const dz = $("dropZone");
-dz.onclick = () => $("fileInput").click();
-$("fileInput").onchange = e => { enqueueFiles(e.target.files); e.target.value = ""; };
-dz.ondragover = e => { e.preventDefault(); dz.classList.add("over"); };
-dz.ondragleave = () => dz.classList.remove("over");
-dz.ondrop = e => { e.preventDefault(); dz.classList.remove("over"); enqueueFiles(e.dataTransfer.files); };
+  function renderMessages(forceScroll) {
+    const q = (searchInput.value || '').trim().toLowerCase();
+    const all = state.messages || [];
+    const filtered = q ? all.filter(m =>
+      (m.text || '').toLowerCase().includes(q) || (m.fileName || '').toLowerCase().includes(q)
+    ) : all;
 
-const cf = $("chatFeed");
-cf.ondragover = e => { e.preventDefault(); cf.classList.add("over"); };
-cf.ondragleave = () => cf.classList.remove("over");
-cf.ondrop = e => { e.preventDefault(); cf.classList.remove("over"); enqueueFiles(e.dataTransfer.files); };
+    const sig = JSON.stringify({ chatId: state.activeChatId, q, msgs: filtered });
+    if (sig === lastMsgsSig && !forceScroll) return;
 
-window.addEventListener("paste", e => {
-  if (!PIN) return;
-  const items = e.clipboardData?.items || [];
-  const imgs = [];
-  for (const item of items) {
-    if (item.type.startsWith("image/")) {
-      const blob = item.getAsFile();
-      if (blob) {
-        const ext = item.type.split("/")[1] || "png";
-        const ts = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
-        imgs.push(new File([blob], `screenshot_${ts}.${ext}`, { type: item.type }));
+    const wasNearBottom = (chatFeed.scrollHeight - chatFeed.scrollTop - chatFeed.clientHeight) < 90;
+    const prevChatChanged = !lastMsgsSig.includes(`"chatId":"${state.activeChatId}"`);
+    lastMsgsSig = sig;
+
+    if (!filtered.length) {
+      chatFeed.innerHTML = `<div class="chat-empty">${q ? 'No messages match your search.' : `Messages &amp; files with <strong>${esc(cleanLabel(state.activeChatTitle || 'this device'))}</strong> appear here.<br/><br/>Drop files, press Ctrl+V for screenshots, or paste code below.`}</div>`;
+      return;
+    }
+
+    let html = '';
+    let lastDay = '';
+    for (const m of filtered) {
+      const ts = m.epochMs || Date.now();
+      const dayKey = new Date(ts).toDateString();
+      if (dayKey !== lastDay) {
+        lastDay = dayKey;
+        html += `<div class="date-pill">${esc(formatDateHeader(ts))}</div>`;
+      }
+
+      const type = resolveSenderType(m);
+      const alignClass = type === 'LAPTOP' ? 'align-right' : 'align-left';
+      const typeClass = type === 'LAPTOP' ? 'type-laptop' : type === 'SELF' ? 'type-self' : 'type-phone';
+      const senderLabel = type === 'LAPTOP'
+        ? 'You (Laptop)'
+        : type === 'SELF'
+          ? cleanLabel(state.device || 'Phone')
+          : cleanLabel(m.sender || 'Nearby Phone');
+
+      const hasFile = !!(m.fileId && m.fileId.length);
+      const isCode = !hasFile && looksLikeCode(m.text || '');
+
+      const bodyHtml = isCode
+        ? `<div class="code-block">${esc(m.text)}</div>`
+        : `<div class="bubble-text">${linkifyEscaped(esc(m.text))}</div>`;
+
+      let attachHtml = '';
+      if (hasFile) {
+        const dlUrl = `/api/download?id=${encodeURIComponent(m.fileId)}&pin=${encodeURIComponent(PIN)}`;
+        const inlineUrl = `${dlUrl}&inline=1`;
+        const mime = (m.mimeType || '').toLowerCase();
+        const fName = m.fileName || 'Attachment';
+
+        let mediaPreview = '';
+        if (mime.startsWith('image/')) {
+          mediaPreview = `<img class="attach-img" src="${inlineUrl}" data-full="${inlineUrl}" data-dl="${dlUrl}" alt="${esc(fName)}" onerror="this.style.display='none'" />`;
+        } else if (mime.startsWith('audio/')) {
+          mediaPreview = `<audio class="attach-audio" controls preload="none" src="${inlineUrl}"></audio>`;
+        }
+
+        attachHtml = `
+          <div class="attach-box">
+            ${mediaPreview}
+            <div class="attach-row">
+              <div class="file-meta">
+                <div class="file-name">${esc(fName)}</div>
+              </div>
+              <a class="pill-btn primary" style="padding:4px 11px;font-size:11px;" href="${dlUrl}" download>Download</a>
+            </div>
+          </div>`;
+      }
+
+      html += `
+        <div class="bubble-row ${alignClass}">
+          <div class="bubble ${typeClass}">
+            <div class="bubble-head">
+              <span class="bubble-sender">${esc(senderLabel)}<span class="bubble-time">${esc(m.timestamp || '')}${isCode ? ' · Code' : ''}</span></span>
+              <span class="bubble-actions">
+                ${!hasFile ? `<button class="mini-btn" data-copy-id="${esc(m.id)}">Copy</button>` : ''}
+                <button class="mini-btn del" data-del-id="${esc(m.id)}" title="Delete message">×</button>
+              </span>
+            </div>
+            ${bodyHtml}
+            ${attachHtml}
+          </div>
+        </div>`;
+    }
+
+    chatFeed.innerHTML = html;
+    if (forceScroll || wasNearBottom || prevChatChanged) {
+      chatFeed.scrollTop = chatFeed.scrollHeight;
+    }
+  }
+
+  chatFeed.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy-id]');
+    if (copyBtn) {
+      const id = copyBtn.getAttribute('data-copy-id');
+      const found = (state.messages || []).find(x => x.id === id);
+      if (found) {
+        try {
+          await navigator.clipboard.writeText(found.text || '');
+          copyBtn.textContent = 'Copied';
+          copyBtn.classList.add('copied');
+          setTimeout(() => { copyBtn.textContent = 'Copy'; copyBtn.classList.remove('copied'); }, 1200);
+        } catch (_) { showToast('Copy failed'); }
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-del-id]');
+    if (delBtn) {
+      const id = delBtn.getAttribute('data-del-id');
+      await apiPost('/api/chat/delete-msg', { id });
+      refreshState(false);
+      return;
+    }
+
+    const img = e.target.closest('.attach-img');
+    if (img) {
+      $('lbImg').src = img.getAttribute('data-full');
+      $('lbDl').href = img.getAttribute('data-dl');
+      $('lightbox').classList.add('open');
+    }
+  });
+
+  $('lbClose').addEventListener('click', () => $('lightbox').classList.remove('open'));
+  $('lightbox').addEventListener('click', (e) => {
+    if (e.target === $('lightbox')) $('lightbox').classList.remove('open');
+  });
+
+  chatSelect.addEventListener('change', async () => {
+    await apiPost('/api/chat/switch', { id: chatSelect.value });
+    state.activeChatId = chatSelect.value;
+    await refreshState(true);
+  });
+
+  $('newChatBtn').addEventListener('click', async () => {
+    const title = prompt('Optional name for new chat (leave blank for timestamp):', '');
+    if (title === null) return;
+    const res = await apiPost('/api/chat/new', { title: title.trim() });
+    if (res.id) state.activeChatId = res.id;
+    showToast('New chat created');
+    await refreshState(true);
+  });
+
+  $('delChatBtn').addEventListener('click', async () => {
+    const label = cleanLabel(state.activeChatTitle || 'this chat');
+    if (!confirm(`Permanently delete "${label}" and all its messages?`)) return;
+    await apiPost('/api/chat/delete', { id: state.activeChatId });
+    showToast('Chat deleted');
+    await refreshState(true);
+  });
+
+  retSelect.addEventListener('change', async () => {
+    await apiPost('/api/chat/retention', { retention: retSelect.value });
+    showToast('Auto-delete updated');
+  });
+
+  searchInput.addEventListener('input', () => renderMessages(false));
+
+  $('expTxt').addEventListener('click', () => {
+    window.location.href = `/api/export?format=txt&pin=${encodeURIComponent(PIN)}`;
+  });
+  $('expHtml').addEventListener('click', () => {
+    window.location.href = `/api/export?format=html&pin=${encodeURIComponent(PIN)}`;
+  });
+  $('expPdf').addEventListener('click', () => {
+    const win = window.open('', '_blank', 'width=860,height=720');
+    if (!win) { showToast('Allow popups to print PDF'); return; }
+    const title = cleanLabel(state.activeChatTitle || 'Chat');
+    const rows = (state.messages || []).map(m => `
+      <div style="margin-bottom:12px;padding:10px 12px;border:1px solid #d4d0c5;border-radius:10px;page-break-inside:avoid;">
+        <div style="font:700 11px monospace;color:#6e6b63;margin-bottom:4px;">${esc(cleanLabel(m.sender))} · ${esc(m.timestamp)}</div>
+        <div style="white-space:pre-wrap;font-size:13px;line-height:1.45;">${esc(m.text)}</div>
+      </div>`).join('');
+    win.document.write('<html><head><title>' + esc(title) + ' - Graviton Drop</title></head><body style="font-family:system-ui,sans-serif;padding:24px;color:#181816;"><h2>' + esc(title) + '</h2><p style="font:12px monospace;color:#6e6b63;margin-bottom:18px;">Exported from Graviton Drop PC Link</p>' + rows + '</body></html>');
+    win.document.close();
+    setTimeout(() => { win.focus(); win.print(); }, 250);
+  });
+
+  async function sendMessage() {
+    const text = msgInput.value;
+    if (!text.trim()) return;
+    msgInput.value = '';
+    autoResizeInput();
+    await apiPost('/api/chat', { text, chatId: state.activeChatId });
+    await refreshState(true);
+  }
+
+  function autoResizeInput() {
+    msgInput.style.height = 'auto';
+    msgInput.style.height = Math.min(msgInput.scrollHeight, 150) + 'px';
+  }
+
+  msgInput.addEventListener('input', autoResizeInput);
+  msgInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+  $('sendBtn').addEventListener('click', sendMessage);
+
+  function uploadSingleFile(file) {
+    return new Promise((resolve, reject) => {
+      const progBox = $('uploadProgress');
+      const fill = $('uploadFill');
+      const pctEl = $('uploadPct');
+      $('uploadName').textContent = `Sending ${file.name}...`;
+      fill.style.width = '4%';
+      pctEl.textContent = '0%';
+      progBox.classList.add('active');
+
+      const xhr = new XMLHttpRequest();
+      const qs = `name=${encodeURIComponent(file.name)}${state.activeChatId ? `&chatId=${encodeURIComponent(state.activeChatId)}` : ''}`;
+      xhr.open('POST', `/api/upload?${qs}`, true);
+      xhr.setRequestHeader('X-Beam-Pin', PIN);
+      xhr.setRequestHeader('X-Client-Id', CLIENT_ID);
+      xhr.setRequestHeader('X-Client-Name', CLIENT_NAME);
+      if (state.activeChatId) xhr.setRequestHeader('X-Chat-Id', state.activeChatId);
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+          fill.style.width = pct + '%';
+          pctEl.textContent = pct + '%';
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status === 401) { handleAuthLost(); reject(new Error('Unauthorized')); return; }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          fill.style.width = '100%';
+          pctEl.textContent = '100%';
+          resolve();
+        } else {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(file);
+    });
+  }
+
+  async function uploadBatch(fileList) {
+    const arr = Array.from(fileList || []);
+    if (!arr.length) return;
+    let ok = 0;
+    for (const f of arr) {
+      try {
+        await uploadSingleFile(f);
+        ok++;
+      } catch (e) {
+        showToast(e.message || `Failed to send ${f.name}`);
       }
     }
+    setTimeout(() => $('uploadProgress').classList.remove('active'), 700);
+    if (ok > 0) {
+      showToast(`Sent ${ok} file${ok === 1 ? '' : 's'} to phone`);
+      await refreshState(true);
+    }
   }
-  if (imgs.length) {
-    e.preventDefault();
-    enqueueFiles(imgs);
-  }
-});
 
-if (PIN) { $("pinInput").value = PIN; tryUnlock(PIN); }
+  dropZone.addEventListener('click', () => fileInput.click());
+  $('chatAttachBtn').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files.length) uploadBatch(fileInput.files);
+    fileInput.value = '';
+  });
+
+  [dropZone, chatFeed].forEach((target) => {
+    target.addEventListener('dragover', (e) => { e.preventDefault(); target.classList.add('drag-over'); });
+    target.addEventListener('dragleave', () => target.classList.remove('drag-over'));
+    target.addEventListener('drop', (e) => {
+      e.preventDefault();
+      target.classList.remove('drag-over');
+      if (e.dataTransfer && e.dataTransfer.files.length) uploadBatch(e.dataTransfer.files);
+    });
+  });
+
+  window.addEventListener('paste', (e) => {
+    if (!PIN || appShell.style.display === 'none') return;
+    const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+    const imgItem = items.find(it => it.type && it.type.startsWith('image/'));
+    if (!imgItem) return;
+    const blob = imgItem.getAsFile();
+    if (!blob) return;
+    e.preventDefault();
+    const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+    const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+    const named = new File([blob], `screenshot_${stamp}.${ext}`, { type: blob.type });
+    uploadBatch([named]);
+  });
+})();
 </script>
 </body>
 </html>

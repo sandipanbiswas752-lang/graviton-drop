@@ -65,13 +65,100 @@ class ChatRelay {
         return _chats.value.all { loadChatMessagesRaw(it.id).isEmpty() }
     }
 
-    fun activeChatTitle(): String {
+    fun activeChatSummary(): ChatSummary? {
         val id = _activeChatId.value
-        return _chats.value.firstOrNull { it.id == id }?.title ?: "Chat"
+        return _chats.value.firstOrNull { it.id == id }
+    }
+
+    fun activeChatTitle(): String {
+        return activeChatSummary()?.title ?: "Main Chat"
+    }
+
+    // Reuses an existing chat for a known phone/browser, or opens a brand-new named thread automatically
+    @Synchronized
+    fun ensureDeviceChat(
+        peerKey: String,
+        displayName: String,
+        deviceType: String,
+        autoSwitch: Boolean = true
+    ): ChatSummary {
+        val cleanKey = peerKey.trim()
+        val cleanTitle = displayName.trim().take(38).ifEmpty {
+            if (deviceType == "LAPTOP") "Laptop Browser" else "Nearby Phone"
+        }
+        val cleanType = deviceType.uppercase(Locale.US).ifEmpty { "GENERAL" }
+        val now = System.currentTimeMillis()
+
+        val existing = _chats.value.firstOrNull { it.peerKey == cleanKey }
+            ?: _chats.value.firstOrNull {
+                it.peerKey == null &&
+                    it.title.equals(cleanTitle, ignoreCase = true)
+            }
+
+        if (existing != null) {
+            val updated = existing.copy(
+                title = cleanTitle,
+                peerKey = cleanKey,
+                deviceType = cleanType,
+                updatedAt = now
+            )
+            if (updated != existing) {
+                _chats.value = listOf(updated) + _chats.value.filterNot { it.id == existing.id }
+                saveIndex()
+            }
+            if (autoSwitch && _activeChatId.value != updated.id) {
+                switchChat(updated.id)
+            }
+            return updated
+        }
+
+        // If the only thread is a blank default "Main Chat", upgrade it cleanly instead of leaving an orphan thread
+        val only = _chats.value.singleOrNull()
+        if (only != null &&
+            only.peerKey == null &&
+            only.title == "Main Chat" &&
+            loadChatMessagesRaw(only.id).isEmpty()
+        ) {
+            val upgraded = only.copy(
+                title = cleanTitle,
+                peerKey = cleanKey,
+                deviceType = cleanType,
+                updatedAt = now
+            )
+            _chats.value = listOf(upgraded)
+            saveIndex()
+            if (autoSwitch) switchChat(upgraded.id)
+            onDataChanged?.invoke()
+            return upgraded
+        }
+
+        val summary = ChatSummary(
+            id = UUID.randomUUID().toString().take(8),
+            title = cleanTitle,
+            createdAt = now,
+            updatedAt = now,
+            peerKey = cleanKey,
+            deviceType = cleanType
+        )
+        _chats.value = listOf(summary) + _chats.value
+        saveIndex()
+        saveChatMessages(summary.id, emptyList())
+        if (autoSwitch) {
+            _activeChatId.value = summary.id
+            _messages.value = emptyList()
+            saveActivePref(summary.id)
+        }
+        onDataChanged?.invoke()
+        return summary
     }
 
     @Synchronized
-    fun createNewChat(customTitle: String? = null, notifyChange: Boolean = true): ChatSummary {
+    fun createNewChat(
+        customTitle: String? = null,
+        notifyChange: Boolean = true,
+        peerKey: String? = null,
+        deviceType: String = "GENERAL"
+    ): ChatSummary {
         val now = System.currentTimeMillis()
         val cleanTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() }
             ?: "Chat ${titleFormat.format(Date(now))}"
@@ -79,7 +166,9 @@ class ChatRelay {
             id = UUID.randomUUID().toString().take(8),
             title = cleanTitle,
             createdAt = now,
-            updatedAt = now
+            updatedAt = now,
+            peerKey = peerKey,
+            deviceType = deviceType
         )
         _chats.value = listOf(summary) + _chats.value
         _activeChatId.value = summary.id
@@ -122,14 +211,18 @@ class ChatRelay {
         rawText: String,
         fileId: String? = null,
         fileName: String? = null,
-        mimeType: String? = null
+        mimeType: String? = null,
+        senderType: String = "",
+        targetChatId: String? = null
     ) {
         val normalized = rawText.replace("\r\n", "\n").replace("\r", "\n")
         if (normalized.isBlank() && fileId == null) return
 
         if (_activeChatId.value.isEmpty()) createNewChat("Main Chat", notifyChange = false)
-        val chatId = _activeChatId.value
+        val resolvedChatId = targetChatId?.takeIf { id -> _chats.value.any { it.id == id } }
+            ?: _activeChatId.value
         val now = System.currentTimeMillis()
+        val resolvedType = resolveSenderType(sender, senderType)
 
         val msg = ChatMessage(
             id = UUID.randomUUID().toString().take(8),
@@ -139,16 +232,23 @@ class ChatRelay {
             epochMs = now,
             fileId = fileId,
             fileName = fileName,
-            mimeType = mimeType
+            mimeType = mimeType,
+            senderType = resolvedType
         )
-        val updatedMsgs = _messages.value + msg
-        _messages.value = updatedMsgs
-        saveChatMessages(chatId, updatedMsgs)
 
-        val current = _chats.value.firstOrNull { it.id == chatId }
+        if (resolvedChatId == _activeChatId.value) {
+            val updatedMsgs = _messages.value + msg
+            _messages.value = updatedMsgs
+            saveChatMessages(resolvedChatId, updatedMsgs)
+        } else {
+            val updatedMsgs = loadChatMessagesRaw(resolvedChatId) + msg
+            saveChatMessages(resolvedChatId, updatedMsgs)
+        }
+
+        val current = _chats.value.firstOrNull { it.id == resolvedChatId }
         if (current != null) {
             val bumped = current.copy(updatedAt = now)
-            _chats.value = listOf(bumped) + _chats.value.filterNot { it.id == chatId }
+            _chats.value = listOf(bumped) + _chats.value.filterNot { it.id == resolvedChatId }
             saveIndex()
         }
         onDataChanged?.invoke()
@@ -189,6 +289,7 @@ class ChatRelay {
                         .put("fileId", m.fileId ?: "")
                         .put("fileName", m.fileName ?: "")
                         .put("mimeType", m.mimeType ?: "")
+                        .put("senderType", resolveSenderType(m.sender, m.senderType))
                 )
             }
             chatsArr.put(
@@ -197,12 +298,14 @@ class ChatRelay {
                     .put("title", chat.title)
                     .put("createdAt", chat.createdAt)
                     .put("updatedAt", chat.updatedAt)
+                    .put("peerKey", chat.peerKey ?: "")
+                    .put("deviceType", chat.deviceType)
                     .put("messages", msgArr)
             )
         }
         return JSONObject()
             .put("app", "GravitonDrop")
-            .put("version", 1)
+            .put("version", 2)
             .put("exportedAt", System.currentTimeMillis())
             .put("retention", _retention.value.name)
             .put("chats", chatsArr)
@@ -232,22 +335,26 @@ class ChatRelay {
             val now = System.currentTimeMillis()
             val createdAt = cObj.optLong("createdAt", now)
             val updatedAt = cObj.optLong("updatedAt", createdAt)
+            val peerKey = cObj.optString("peerKey", "").ifBlank { null }
+            val deviceType = cObj.optString("deviceType", "GENERAL").ifBlank { "GENERAL" }
 
             val incomingMsgs = mutableListOf<ChatMessage>()
             val mArr = cObj.optJSONArray("messages")
             if (mArr != null) {
                 for (j in 0 until mArr.length()) {
                     val mObj = mArr.optJSONObject(j) ?: continue
+                    val sender = mObj.optString("sender", "PHONE")
                     incomingMsgs.add(
                         ChatMessage(
                             id = mObj.optString("id", "").ifBlank { UUID.randomUUID().toString().take(8) },
-                            sender = mObj.optString("sender", "PHONE"),
+                            sender = sender,
                             text = mObj.optString("text", ""),
                             timestamp = mObj.optString("timestamp", ""),
                             epochMs = mObj.optLong("epochMs", updatedAt),
                             fileId = mObj.optString("fileId", "").ifEmpty { null },
                             fileName = mObj.optString("fileName", "").ifEmpty { null },
-                            mimeType = mObj.optString("mimeType", "").ifEmpty { null }
+                            mimeType = mObj.optString("mimeType", "").ifEmpty { null },
+                            senderType = resolveSenderType(sender, mObj.optString("senderType", ""))
                         )
                     )
                 }
@@ -263,11 +370,15 @@ class ChatRelay {
                     saveChatMessages(cid, merged)
                     addedMessages += fresh.size
                 }
-                existingMap[cid] = existing.copy(updatedAt = maxOf(existing.updatedAt, updatedAt))
+                existingMap[cid] = existing.copy(
+                    updatedAt = maxOf(existing.updatedAt, updatedAt),
+                    peerKey = existing.peerKey ?: peerKey,
+                    deviceType = if (existing.deviceType == "GENERAL") deviceType else existing.deviceType
+                )
             } else {
                 val sorted = incomingMsgs.sortedBy { it.epochMs }
                 saveChatMessages(cid, sorted)
-                existingMap[cid] = ChatSummary(cid, title, createdAt, updatedAt)
+                existingMap[cid] = ChatSummary(cid, title, createdAt, updatedAt, peerKey, deviceType)
                 addedMessages += sorted.size
             }
 
@@ -302,6 +413,16 @@ class ChatRelay {
         return ChatRestoreStats(chatsCount = restoredChats, addedMessages = addedMessages)
     }
 
+    private fun resolveSenderType(sender: String, explicit: String): String {
+        val clean = explicit.trim().uppercase(Locale.US)
+        if (clean == "SELF" || clean == "LAPTOP" || clean == "PHONE") return clean
+        return when (sender.trim().uppercase(Locale.US)) {
+            "PHONE", "YOU", "ME" -> "SELF"
+            "LAPTOP", "PC", "BROWSER" -> "LAPTOP"
+            else -> "PHONE"
+        }
+    }
+
     private fun chatsDir(): File? = appContext?.let { File(it.filesDir, "chats").apply { mkdirs() } }
     private fun indexFile(): File? = chatsDir()?.let { File(it, "chats_index.json") }
     private fun chatFile(id: String): File? = chatsDir()?.let { File(it, "$id.json") }
@@ -324,7 +445,9 @@ class ChatRelay {
                         id = o.getString("id"),
                         title = o.optString("title", "Chat"),
                         createdAt = o.optLong("createdAt", 0L),
-                        updatedAt = o.optLong("updatedAt", 0L)
+                        updatedAt = o.optLong("updatedAt", 0L),
+                        peerKey = o.optString("peerKey", "").ifBlank { null },
+                        deviceType = o.optString("deviceType", "GENERAL").ifBlank { "GENERAL" }
                     )
                 )
             }
@@ -375,6 +498,8 @@ class ChatRelay {
                     .put("title", c.title)
                     .put("createdAt", c.createdAt)
                     .put("updatedAt", c.updatedAt)
+                    .put("peerKey", c.peerKey ?: "")
+                    .put("deviceType", c.deviceType)
             )
         }
         runCatching { file.writeText(arr.toString()) }
@@ -388,16 +513,18 @@ class ChatRelay {
             val list = mutableListOf<ChatMessage>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val sender = o.optString("sender", "PHONE")
                 list.add(
                     ChatMessage(
                         id = o.optString("id", UUID.randomUUID().toString().take(8)),
-                        sender = o.optString("sender", "PHONE"),
+                        sender = sender,
                         text = o.optString("text", ""),
                         timestamp = o.optString("timestamp", ""),
                         epochMs = o.optLong("epochMs", 0L),
                         fileId = o.optString("fileId", "").ifEmpty { null },
                         fileName = o.optString("fileName", "").ifEmpty { null },
-                        mimeType = o.optString("mimeType", "").ifEmpty { null }
+                        mimeType = o.optString("mimeType", "").ifEmpty { null },
+                        senderType = resolveSenderType(sender, o.optString("senderType", ""))
                     )
                 )
             }
@@ -427,6 +554,7 @@ class ChatRelay {
                     .put("fileId", m.fileId ?: "")
                     .put("fileName", m.fileName ?: "")
                     .put("mimeType", m.mimeType ?: "")
+                    .put("senderType", resolveSenderType(m.sender, m.senderType))
             )
         }
         runCatching { file.writeText(arr.toString()) }

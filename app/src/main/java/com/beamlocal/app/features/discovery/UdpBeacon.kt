@@ -20,7 +20,7 @@ class UdpBeacon(private val trustStore: TrustStore) {
     companion object {
         const val DISCOVERY_PORT = 53317
         const val MULTICAST_GROUP = "224.0.0.167"
-        private const val PEER_TIMEOUT_MS = 10_000L
+        private const val PEER_TIMEOUT_MS = 12_000L
     }
 
     private val _peers = MutableStateFlow<List<PeerDevice>>(emptyList())
@@ -72,7 +72,7 @@ class UdpBeacon(private val trustStore: TrustStore) {
             repeat(3) {
                 if (!running) return@thread
                 sendBeaconPacket(isReply = false, directTarget = null)
-                runCatching { Thread.sleep(200L) }
+                runCatching { Thread.sleep(160L) }
             }
         }
     }
@@ -80,13 +80,23 @@ class UdpBeacon(private val trustStore: TrustStore) {
     fun addManualPeer(peer: PeerDevice) {
         val trusted = trustStore.findTrusted(peer.deviceId) != null
         val updated = peer.copy(isTrusted = trusted, isReady = true, lastSeenMs = System.currentTimeMillis())
-        _peers.value = listOf(updated) + _peers.value.filterNot { it.ip == updated.ip }
+        _peers.value = sortPeers(listOf(updated) + _peers.value.filterNot { it.deviceId == updated.deviceId || it.ip == updated.ip })
     }
 
     fun refreshTrustBadges() {
-        _peers.value = _peers.value.map { p ->
-            p.copy(isTrusted = trustStore.findTrusted(p.deviceId) != null)
-        }
+        _peers.value = sortPeers(
+            _peers.value.map { p ->
+                p.copy(isTrusted = trustStore.findTrusted(p.deviceId) != null)
+            }
+        )
+    }
+
+    private fun sortPeers(list: List<PeerDevice>): List<PeerDevice> {
+        return list.sortedWith(
+            compareByDescending<PeerDevice> { it.isTrusted && it.isReady }
+                .thenByDescending { it.isReady }
+                .thenBy { it.alias.lowercase() }
+        )
     }
 
     private fun listenLoop() {
@@ -94,7 +104,7 @@ class UdpBeacon(private val trustStore: TrustStore) {
             val socket = MulticastSocket(null).apply {
                 reuseAddress = true
                 broadcast = true
-                soTimeout = 2000
+                soTimeout = 1800
                 bind(InetSocketAddress(DISCOVERY_PORT))
             }
             listenSocket = socket
@@ -114,7 +124,6 @@ class UdpBeacon(private val trustStore: TrustStore) {
                     val peerId = obj.optString("id", "")
                     if (peerId.isEmpty() || peerId == trustStore.deviceId.value) continue
 
-                    // Prefer direct IPv4 packet address; fall back to beacon IPv4 field if packet arrived via IPv6
                     val advertisedIp = obj.optString("ip", "").trim()
                     val ip = when {
                         senderAddr is Inet4Address && !senderAddr.hostAddress.isNullOrBlank() -> senderAddr.hostAddress!!
@@ -138,12 +147,13 @@ class UdpBeacon(private val trustStore: TrustStore) {
                         isTrusted = isTrusted,
                         isReady = isReady
                     )
-                    val fresh = (_peers.value.filterNot { it.deviceId == peerId } + incoming)
-                        .filter { now - it.lastSeenMs <= PEER_TIMEOUT_MS }
-                        .sortedWith(compareByDescending<PeerDevice> { it.isReady }.thenBy { it.alias.lowercase() })
+                    val fresh = sortPeers(
+                        (_peers.value.filterNot { it.deviceId == peerId } + incoming)
+                            .filter { now - it.lastSeenMs <= PEER_TIMEOUT_MS }
+                    )
                     _peers.value = fresh
 
-                    // Direct unicast reply ensures Xiaomi/MIUI phones see us even if multicast RX is filtered
+                    // Direct unicast reply ensures Samsung <-> Xiaomi/MIUI discovery in < 300ms
                     if (!isReply) {
                         sendBeaconPacket(isReply = true, directTarget = senderAddr)
                     }
@@ -160,12 +170,12 @@ class UdpBeacon(private val trustStore: TrustStore) {
         repeat(3) {
             if (!running) return
             sendBeaconPacket(isReply = false, directTarget = null)
-            runCatching { Thread.sleep(200L) }
+            runCatching { Thread.sleep(160L) }
         }
         while (running) {
             sendBeaconPacket(isReply = false, directTarget = null)
             pruneStalePeers()
-            runCatching { Thread.sleep(1600L) }
+            runCatching { Thread.sleep(1200L) }
         }
     }
 

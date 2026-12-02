@@ -19,13 +19,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,7 +45,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +55,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
@@ -71,10 +75,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
@@ -83,6 +91,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.beamlocal.app.core.AppRegistry
 import com.beamlocal.app.core.AppSection
 import com.beamlocal.app.core.FileCategory
+import com.beamlocal.app.core.IncomingConnectionRequest
 import com.beamlocal.app.core.PeerDevice
 import com.beamlocal.app.core.PermissionHelper
 import com.beamlocal.app.ui.components.CraftIcons
@@ -94,6 +103,8 @@ import com.beamlocal.app.ui.screens.PcLinkScreen
 import com.beamlocal.app.ui.screens.PickerScreen
 import com.beamlocal.app.ui.screens.SettingsScreen
 import com.beamlocal.app.ui.theme.BeamLocalTheme
+import com.beamlocal.app.ui.theme.CraftShapes
+import com.beamlocal.app.ui.theme.confirmHaptic
 import com.beamlocal.app.ui.theme.tactileClickable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -191,8 +202,17 @@ private fun GravitonShell(
     var directSendPeer by remember { mutableStateOf<PeerDevice?>(null) }
 
     val transferProgress by AppRegistry.transferProgress.collectAsState()
+    val incomingRequest by AppRegistry.incomingRequest.collectAsState()
 
     StartupPermissionFlow(splashFinished = splashFinished)
+
+    incomingRequest?.let { req ->
+        IncomingConnectionDialog(
+            request = req,
+            onAccept = { AppRegistry.respondToIncomingRequest(true) },
+            onDecline = { AppRegistry.respondToIncomingRequest(false) }
+        )
+    }
 
     BackHandler(enabled = drawerState.isOpen || currentSection != AppSection.HOME) {
         when {
@@ -216,7 +236,6 @@ private fun GravitonShell(
     val alias by AppRegistry.trustStore.deviceAlias.collectAsState()
     val serverState by AppRegistry.serverState.collectAsState()
     val colors = MaterialTheme.colorScheme
-    val sharp = RoundedCornerShape(4.dp)
 
     fun openDrawer() = scope.launch { drawerState.open() }
     fun navigate(target: AppSection) {
@@ -231,7 +250,8 @@ private fun GravitonShell(
             drawerContent = {
                 ModalDrawerSheet(
                     drawerContainerColor = colors.surface,
-                    modifier = Modifier.width(275.dp)
+                    drawerShape = CraftShapes.Dialog,
+                    modifier = Modifier.width(282.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -261,18 +281,22 @@ private fun GravitonShell(
                             color = colors.onSurfaceVariant
                         )
                         if (serverState.isRunning) {
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = "LIVE · PIN ${serverState.pin}",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = colors.primary
+                                fontSize = 10.5.sp,
+                                color = colors.primary,
+                                modifier = Modifier
+                                    .background(colors.primary.copy(alpha = 0.12f), CraftShapes.Pill)
+                                    .border(1.dp, colors.primary.copy(alpha = 0.35f), CraftShapes.Pill)
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
                             )
                         }
 
                         Spacer(Modifier.height(14.dp))
-                        HorizontalDivider(color = colors.outline)
+                        HorizontalDivider(color = colors.outline.copy(alpha = 0.65f))
                         Spacer(Modifier.height(12.dp))
 
                         DrawerNavRow(
@@ -281,21 +305,21 @@ private fun GravitonShell(
                             selected = currentSection == AppSection.HOME,
                             onClick = { navigate(AppSection.HOME) }
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(7.dp))
                         DrawerNavRow(
                             icon = CraftIcons.Laptop,
                             label = "PC Link & Chat",
                             selected = currentSection == AppSection.PC_LINK,
                             onClick = { navigate(AppSection.PC_LINK) }
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(7.dp))
                         DrawerNavRow(
                             icon = CraftIcons.PhoneShare,
                             label = "Phone File Share",
                             selected = currentSection == AppSection.RADAR,
                             onClick = { navigate(AppSection.RADAR) }
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(7.dp))
                         DrawerNavRow(
                             icon = CraftIcons.Folder,
                             label = "Smart Files & APKs",
@@ -305,7 +329,7 @@ private fun GravitonShell(
                                 navigate(AppSection.PICKER)
                             }
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(7.dp))
                         DrawerNavRow(
                             icon = CraftIcons.Settings,
                             label = "Settings",
@@ -314,14 +338,14 @@ private fun GravitonShell(
                         )
 
                         Spacer(Modifier.weight(1f))
-                        HorizontalDivider(color = colors.outline)
+                        HorizontalDivider(color = colors.outline.copy(alpha = 0.65f))
                         Spacer(Modifier.height(10.dp))
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(colors.background, sharp)
-                                .border(1.dp, colors.outline, sharp)
-                                .padding(10.dp)
+                                .background(colors.background, CraftShapes.InnerCard)
+                                .border(1.dp, colors.outline, CraftShapes.InnerCard)
+                                .padding(12.dp)
                         ) {
                             Text(
                                 text = "100% OFFLINE LOCAL LAN\nMADE BY GRAVITON LABS",
@@ -338,12 +362,19 @@ private fun GravitonShell(
                 targetState = currentSection,
                 transitionSpec = {
                     val forward = targetState.ordinal >= initialState.ordinal
-                    val enter = fadeIn(tween(210)) + slideInHorizontally(
-                        animationSpec = tween(240, easing = FastOutSlowInEasing)
-                    ) { fullWidth -> if (forward) fullWidth / 12 else -fullWidth / 12 }
-                    val exit = fadeOut(tween(150)) + slideOutHorizontally(
-                        animationSpec = tween(190, easing = FastOutSlowInEasing)
-                    ) { fullWidth -> if (forward) -fullWidth / 14 else fullWidth / 14 }
+                    val slideSpec = spring<IntOffset>(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                    val enter = fadeIn(tween(220)) +
+                        scaleIn(initialScale = 0.975f, animationSpec = tween(220)) +
+                        slideInHorizontally(animationSpec = slideSpec) { fullWidth ->
+                            if (forward) fullWidth / 11 else -fullWidth / 11
+                        }
+                    val exit = fadeOut(tween(150)) +
+                        slideOutHorizontally(animationSpec = slideSpec) { fullWidth ->
+                            if (forward) -fullWidth / 14 else fullWidth / 14
+                        }
                     enter togetherWith exit
                 },
                 label = "sectionNav"
@@ -414,12 +445,137 @@ private fun GravitonShell(
 }
 
 @Composable
+private fun IncomingConnectionDialog(
+    request: IncomingConnectionRequest,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val view = LocalView.current
+
+    LaunchedEffect(request.requestId) {
+        view.confirmHaptic()
+    }
+
+    Dialog(onDismissRequest = onDecline) {
+        Surface(
+            color = colors.surface,
+            shape = CraftShapes.Dialog,
+            border = BorderStroke(1.5.dp, colors.primary),
+            shadowElevation = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(colors.primary.copy(alpha = 0.14f), CircleShape)
+                        .border(1.5.dp, colors.primary.copy(alpha = 0.4f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = CraftIcons.PhoneShare,
+                        contentDescription = "Connection Request",
+                        tint = colors.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = "CONNECTION REQUEST",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp,
+                    color = colors.primary
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    text = request.senderAlias,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center
+                )
+
+                if (request.senderIp.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = request.senderIp,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    text = "Tap ACCEPT to connect both phones immediately for two-way offline sharing (no PIN needed).",
+                    fontSize = 12.5.sp,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 18.sp
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            view.confirmHaptic()
+                            onDecline()
+                        },
+                        shape = CraftShapes.Button,
+                        border = BorderStroke(1.dp, colors.outline),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "DECLINE",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            color = colors.onSurface
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            view.confirmHaptic()
+                            onAccept()
+                        },
+                        shape = CraftShapes.Button,
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "ACCEPT",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StartupPermissionFlow(splashFinished: Boolean) {
     val context = LocalContext.current
     val lifecycleOwner = context as? LifecycleOwner
     val prefs = remember { context.getSharedPreferences("graviton_prefs", Context.MODE_PRIVATE) }
 
-    // 0 = waiting for splash fade, 1 = notifications (Android 13+), 2 = media/storage, 3 = all files, 4 = done
     var step by rememberSaveable { mutableIntStateOf(0) }
     var launchedStep by rememberSaveable { mutableIntStateOf(0) }
     var dontAskAgain by remember { mutableStateOf(false) }
@@ -463,7 +619,6 @@ private fun StartupPermissionFlow(splashFinished: Boolean) {
 
         when (step) {
             0 -> {
-                // Let the splash fade-out complete so MIUI/Android 11-12 doesn't swallow the first runtime dialog
                 delay(380L)
                 step = 1
             }
@@ -500,7 +655,6 @@ private fun StartupPermissionFlow(splashFinished: Boolean) {
 
     if (step == 3 && !PermissionHelper.hasAllFilesAccess(context)) {
         val colors = MaterialTheme.colorScheme
-        val sharp = RoundedCornerShape(4.dp)
 
         fun finishStep() {
             if (dontAskAgain) {
@@ -511,6 +665,7 @@ private fun StartupPermissionFlow(splashFinished: Boolean) {
 
         AlertDialog(
             onDismissRequest = { finishStep() },
+            shape = CraftShapes.Dialog,
             title = {
                 Text(
                     text = "Allow All Files Access",
@@ -556,7 +711,7 @@ private fun StartupPermissionFlow(splashFinished: Boolean) {
                             Toast.makeText(context, "Open Settings -> All Files Access to enable", Toast.LENGTH_LONG).show()
                         }
                     },
-                    shape = sharp,
+                    shape = CraftShapes.Button,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                 ) {
                     Text("ALLOW", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
@@ -579,7 +734,6 @@ private fun DrawerNavRow(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val sharp = RoundedCornerShape(4.dp)
     val bg by animateColorAsState(if (selected) colors.primary else colors.background, tween(200), label = "navBg")
     val border by animateColorAsState(if (selected) colors.primary else colors.outline, tween(200), label = "navBorder")
     val fg by animateColorAsState(if (selected) colors.onPrimary else colors.onSurface, tween(200), label = "navFg")
@@ -587,10 +741,10 @@ private fun DrawerNavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .tactileClickable(pressedScale = 0.97f, onClick = onClick)
-            .background(bg, sharp)
-            .border(1.dp, border, sharp)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .tactileClickable(pressedScale = 0.96f, onClick = onClick)
+            .background(bg, CraftShapes.Button)
+            .border(1.dp, border, CraftShapes.Button)
+            .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
