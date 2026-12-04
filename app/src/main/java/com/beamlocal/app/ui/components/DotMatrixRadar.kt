@@ -64,10 +64,13 @@ fun DotMatrixRadar(
     modifier: Modifier = Modifier,
     peers: List<PeerDevice> = emptyList(),
     connectingPeerId: String? = null,
+    isHostingDirect: Boolean = false,
+    isBleScanning: Boolean = false,
     onPeerClick: (PeerDevice) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val count = if (peers.isNotEmpty()) peers.size else peerCount
+    val activeRadar = isScanning || isHostingDirect || isBleScanning
 
     val transition = rememberInfiniteTransition(label = "radarWave")
     val waveProgress by transition.animateFloat(
@@ -89,7 +92,12 @@ fun DotMatrixRadar(
         label = "ring"
     )
 
-    val boxHeight = if (peers.isNotEmpty()) 218.dp else 186.dp
+    val boxHeight = if (peers.isNotEmpty()) 222.dp else 188.dp
+    val borderAccent = when {
+        isHostingDirect -> Color(0xFF2563EB).copy(alpha = 0.7f)
+        count > 0 -> colors.primary.copy(alpha = 0.65f)
+        else -> colors.outline
+    }
 
     Box(
         modifier = modifier
@@ -97,9 +105,10 @@ fun DotMatrixRadar(
             .height(boxHeight)
             .clip(CraftShapes.Card)
             .background(colors.surface, CraftShapes.Card)
-            .border(1.2.dp, if (count > 0) colors.primary.copy(alpha = 0.65f) else colors.outline, CraftShapes.Card)
+            .border(1.2.dp, borderAccent, CraftShapes.Card)
     ) {
-        // Animated dot-matrix + sweeping concentric radar ring
+        val waveTint = if (isHostingDirect) Color(0xFF2563EB) else colors.primary
+
         Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
             val cols = 15
             val rows = 8
@@ -111,11 +120,11 @@ fun DotMatrixRadar(
             val waveDist = waveProgress * maxDist
             val band = maxDist * 0.24f
 
-            if (isScanning) {
+            if (activeRadar) {
                 val ringRadius = (size.minDimension * 0.56f) * ringProgress
                 val ringAlpha = ((1f - ringProgress) * 0.35f).coerceIn(0f, 0.35f)
                 drawCircle(
-                    color = colors.primary.copy(alpha = ringAlpha),
+                    color = waveTint.copy(alpha = ringAlpha),
                     radius = ringRadius,
                     center = Offset(cx, cy),
                     style = Stroke(width = 1.6.dp.toPx())
@@ -128,13 +137,13 @@ fun DotMatrixRadar(
                     val y = r * stepY
                     val d = hypot(x - cx, y - cy)
                     val delta = abs(d - waveDist)
-                    val intensity = if (isScanning && delta < band) {
+                    val intensity = if (activeRadar && delta < band) {
                         1f - (delta / band)
                     } else 0f
 
                     val radius = (1.5f + intensity * 2.3f).dp.toPx()
                     val dotColor = if (intensity > 0.22f) {
-                        colors.primary.copy(alpha = 0.24f + intensity * 0.70f)
+                        waveTint.copy(alpha = 0.24f + intensity * 0.70f)
                     } else {
                         colors.outline.copy(alpha = 0.55f)
                     }
@@ -144,26 +153,25 @@ fun DotMatrixRadar(
         }
 
         if (peers.isEmpty()) {
-            // Centered scanning status pill when searching
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .background(colors.background.copy(alpha = 0.94f), CraftShapes.Card)
-                    .border(1.dp, if (isScanning) colors.primary.copy(alpha = 0.55f) else colors.outline, CraftShapes.Card)
+                    .border(1.dp, if (activeRadar) waveTint.copy(alpha = 0.55f) else colors.outline, CraftShapes.Card)
                     .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .background(colors.primary.copy(alpha = 0.12f), CircleShape)
-                        .border(1.dp, colors.primary.copy(alpha = 0.35f), CircleShape),
+                        .background(waveTint.copy(alpha = 0.12f), CircleShape)
+                        .border(1.dp, waveTint.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = CraftIcons.Phone,
                         contentDescription = null,
-                        tint = colors.primary,
+                        tint = waveTint,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -180,17 +188,19 @@ fun DotMatrixRadar(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = when {
-                        count > 0 -> "$count NEARBY PHONE${if (count > 1) "S" else ""} FOUND"
+                        isHostingDirect -> "BROADCASTING OFFLINE DIRECT..."
+                        isBleScanning && isScanning -> "SCANNING WI-FI + OFFLINE DIRECT..."
+                        isBleScanning -> "SCANNING OFFLINE DIRECT (BLE)..."
                         isScanning -> "SCANNING LOCAL WI-FI..."
-                        else -> "CONNECT TO WI-FI OR HOTSPOT"
+                        else -> "TAP RECEIVE OFFLINE OR JOIN WI-FI"
                     },
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    color = if (isScanning || count > 0) colors.primary else colors.onSurfaceVariant
+                    fontSize = 9.8.sp,
+                    color = if (activeRadar) waveTint else colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
         } else {
-            // Interactive animated phone bubbles directly on the radar
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -209,7 +219,7 @@ fun DotMatrixRadar(
                     Box(
                         modifier = Modifier
                             .size(7.dp)
-                            .background(colors.primary, CircleShape)
+                            .background(waveTint, CircleShape)
                     )
                     Text(
                         text = "${peers.size} NEARBY · TAP A PHONE TO SHARE",
@@ -299,7 +309,12 @@ private fun RadarPhoneAvatarNode(
         label = "pulseAlpha"
     )
 
-    val readyAccent = if (peer.isTrusted) Color(0xFF16A34A) else colors.primary
+    val isBleOnly = peer.isDirectHotspot && peer.ip.isBlank()
+    val readyAccent = when {
+        peer.isTrusted && peer.ip.isNotBlank() -> Color(0xFF16A34A)
+        isBleOnly -> Color(0xFF2563EB)
+        else -> colors.primary
+    }
     val accent by animateColorAsState(
         targetValue = if (peer.isReady) readyAccent else colors.onSurfaceVariant,
         animationSpec = tween(220),
@@ -309,7 +324,7 @@ private fun RadarPhoneAvatarNode(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .widthIn(min = 96.dp, max = 124.dp)
+            .widthIn(min = 98.dp, max = 128.dp)
             .graphicsLayer {
                 scaleX = popScale
                 scaleY = popScale
@@ -349,8 +364,7 @@ private fun RadarPhoneAvatarNode(
                 )
             }
 
-            // Connected checkmark badge on top-right of avatar
-            if (peer.isTrusted && peer.isReady) {
+            if (peer.isTrusted && peer.isReady && peer.ip.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -390,8 +404,10 @@ private fun RadarPhoneAvatarNode(
 
         Text(
             text = when {
+                isConnecting && isBleOnly -> "JOINING..."
                 isConnecting -> "ASKING..."
                 !peer.isReady -> "STANDBY"
+                isBleOnly -> "DIRECT · JOIN"
                 peer.isTrusted -> "TAP TO SEND"
                 else -> "TAP TO CONNECT"
             },

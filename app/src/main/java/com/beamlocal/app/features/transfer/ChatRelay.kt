@@ -10,10 +10,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 
 data class ChatRestoreStats(
     val chatsCount: Int,
@@ -23,6 +25,9 @@ data class ChatRestoreStats(
 class ChatRelay {
     @Volatile
     var onDataChanged: (() -> Unit)? = null
+
+    @Volatile
+    var onStateChanged: (() -> Unit)? = null
 
     private val _chats = MutableStateFlow<List<ChatSummary>>(emptyList())
     val chats: StateFlow<List<ChatSummary>> = _chats.asStateFlow()
@@ -37,8 +42,22 @@ class ChatRelay {
     val retention: StateFlow<ChatRetention> = _retention.asStateFlow()
 
     private var appContext: Context? = null
-    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    private val titleFormat = SimpleDateFormat("MMM dd · HH:mm", Locale.getDefault())
+    private val messageCache = HashMap<String, List<ChatMessage>>()
+
+    private val diskWriter = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "GravitonChatIO").apply { isDaemon = true }
+    }
+
+    private val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
+    private val titleFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM dd · HH:mm", Locale.US)
+
+    private fun formatTime(epochMs: Long): String {
+        return Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(timeFormatter)
+    }
+
+    private fun formatTitleStamp(epochMs: Long): String {
+        return Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(titleFormatter)
+    }
 
     @Synchronized
     fun init(context: Context) {
@@ -62,7 +81,7 @@ class ChatRelay {
     @Synchronized
     fun isEmptyFreshState(): Boolean {
         if (_chats.value.isEmpty()) return true
-        return _chats.value.all { loadChatMessagesRaw(it.id).isEmpty() }
+        return _chats.value.all { getMessagesRawLocked(it.id).isEmpty() }
     }
 
     fun activeChatSummary(): ChatSummary? {
@@ -74,7 +93,6 @@ class ChatRelay {
         return activeChatSummary()?.title ?: "Main Chat"
     }
 
-    // Reuses an existing chat for a known phone/browser, or opens a brand-new named thread automatically
     @Synchronized
     fun ensureDeviceChat(
         peerKey: String,
@@ -103,8 +121,10 @@ class ChatRelay {
                 updatedAt = now
             )
             if (updated != existing) {
-                _chats.value = listOf(updated) + _chats.value.filterNot { it.id == existing.id }
-                saveIndex()
+                val nextChats = listOf(updated) + _chats.value.filterNot { it.id == existing.id }
+                _chats.value = nextChats
+                scheduleSaveIndex(nextChats)
+                onStateChanged?.invoke()
             }
             if (autoSwitch && _activeChatId.value != updated.id) {
                 switchChat(updated.id)
@@ -112,12 +132,11 @@ class ChatRelay {
             return updated
         }
 
-        // If the only thread is a blank default "Main Chat", upgrade it cleanly instead of leaving an orphan thread
         val only = _chats.value.singleOrNull()
         if (only != null &&
             only.peerKey == null &&
             only.title == "Main Chat" &&
-            loadChatMessagesRaw(only.id).isEmpty()
+            getMessagesRawLocked(only.id).isEmpty()
         ) {
             val upgraded = only.copy(
                 title = cleanTitle,
@@ -125,9 +144,11 @@ class ChatRelay {
                 deviceType = cleanType,
                 updatedAt = now
             )
-            _chats.value = listOf(upgraded)
-            saveIndex()
+            val nextChats = listOf(upgraded)
+            _chats.value = nextChats
+            scheduleSaveIndex(nextChats)
             if (autoSwitch) switchChat(upgraded.id)
+            onStateChanged?.invoke()
             onDataChanged?.invoke()
             return upgraded
         }
@@ -140,14 +161,17 @@ class ChatRelay {
             peerKey = cleanKey,
             deviceType = cleanType
         )
-        _chats.value = listOf(summary) + _chats.value
-        saveIndex()
-        saveChatMessages(summary.id, emptyList())
+        val nextChats = listOf(summary) + _chats.value
+        _chats.value = nextChats
+        messageCache[summary.id] = emptyList()
+        scheduleSaveIndex(nextChats)
+        scheduleSaveChatMessages(summary.id, emptyList())
         if (autoSwitch) {
             _activeChatId.value = summary.id
             _messages.value = emptyList()
             saveActivePref(summary.id)
         }
+        onStateChanged?.invoke()
         onDataChanged?.invoke()
         return summary
     }
@@ -161,7 +185,7 @@ class ChatRelay {
     ): ChatSummary {
         val now = System.currentTimeMillis()
         val cleanTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "Chat ${titleFormat.format(Date(now))}"
+            ?: "Chat ${formatTitleStamp(now)}"
         val summary = ChatSummary(
             id = UUID.randomUUID().toString().take(8),
             title = cleanTitle,
@@ -170,12 +194,15 @@ class ChatRelay {
             peerKey = peerKey,
             deviceType = deviceType
         )
-        _chats.value = listOf(summary) + _chats.value
+        val nextChats = listOf(summary) + _chats.value
+        _chats.value = nextChats
         _activeChatId.value = summary.id
+        messageCache[summary.id] = emptyList()
         _messages.value = emptyList()
         saveActivePref(summary.id)
-        saveIndex()
-        saveChatMessages(summary.id, emptyList())
+        scheduleSaveIndex(nextChats)
+        scheduleSaveChatMessages(summary.id, emptyList())
+        onStateChanged?.invoke()
         if (notifyChange) onDataChanged?.invoke()
         return summary
     }
@@ -185,16 +212,20 @@ class ChatRelay {
         val target = _chats.value.firstOrNull { it.id == chatId } ?: return false
         _activeChatId.value = target.id
         saveActivePref(target.id)
-        _messages.value = loadChatMessages(target.id)
+        _messages.value = filterForRetention(getMessagesRawLocked(target.id))
+        onStateChanged?.invoke()
         return true
     }
 
     @Synchronized
     fun deleteChat(chatId: String) {
-        chatFile(chatId)?.delete()
+        messageCache.remove(chatId)
+        val targetFile = chatFile(chatId)
+        diskWriter.execute { runCatching { targetFile?.delete() } }
+
         val remaining = _chats.value.filterNot { it.id == chatId }
         _chats.value = remaining
-        saveIndex()
+        scheduleSaveIndex(remaining)
         if (_activeChatId.value == chatId) {
             if (remaining.isNotEmpty()) {
                 switchChat(remaining.first().id)
@@ -202,6 +233,7 @@ class ChatRelay {
                 createNewChat("Main Chat", notifyChange = false)
             }
         }
+        onStateChanged?.invoke()
         onDataChanged?.invoke()
     }
 
@@ -228,39 +260,66 @@ class ChatRelay {
             id = UUID.randomUUID().toString().take(8),
             sender = sender,
             text = normalized,
-            timestamp = timeFormat.format(Date(now)),
+            timestamp = formatTime(now),
             epochMs = now,
             fileId = fileId,
             fileName = fileName,
             mimeType = mimeType,
-            senderType = resolvedType
+            senderType = resolvedType,
+            isPinned = false
         )
 
+        val updatedMsgs = getMessagesRawLocked(resolvedChatId) + msg
+        messageCache[resolvedChatId] = updatedMsgs
         if (resolvedChatId == _activeChatId.value) {
-            val updatedMsgs = _messages.value + msg
-            _messages.value = updatedMsgs
-            saveChatMessages(resolvedChatId, updatedMsgs)
-        } else {
-            val updatedMsgs = loadChatMessagesRaw(resolvedChatId) + msg
-            saveChatMessages(resolvedChatId, updatedMsgs)
+            _messages.value = filterForRetention(updatedMsgs)
         }
+        scheduleSaveChatMessages(resolvedChatId, updatedMsgs)
 
         val current = _chats.value.firstOrNull { it.id == resolvedChatId }
         if (current != null) {
             val bumped = current.copy(updatedAt = now)
-            _chats.value = listOf(bumped) + _chats.value.filterNot { it.id == resolvedChatId }
-            saveIndex()
+            val nextChats = listOf(bumped) + _chats.value.filterNot { it.id == resolvedChatId }
+            _chats.value = nextChats
+            scheduleSaveIndex(nextChats)
         }
+        onStateChanged?.invoke()
         onDataChanged?.invoke()
+    }
+
+    @Synchronized
+    fun togglePinMessage(messageId: String): Boolean {
+        val chatId = _activeChatId.value
+        if (chatId.isEmpty() || messageId.isBlank()) return false
+        var found = false
+        var nowPinned = false
+        val updated = getMessagesRawLocked(chatId).map { m ->
+            if (m.id == messageId) {
+                found = true
+                nowPinned = !m.isPinned
+                m.copy(isPinned = nowPinned)
+            } else {
+                m
+            }
+        }
+        if (!found) return false
+        messageCache[chatId] = updated
+        _messages.value = filterForRetention(updated)
+        scheduleSaveChatMessages(chatId, updated)
+        onStateChanged?.invoke()
+        onDataChanged?.invoke()
+        return nowPinned
     }
 
     @Synchronized
     fun deleteMessage(messageId: String) {
         val chatId = _activeChatId.value
         if (chatId.isEmpty()) return
-        val updated = _messages.value.filterNot { it.id == messageId }
-        _messages.value = updated
-        saveChatMessages(chatId, updated)
+        val updated = getMessagesRawLocked(chatId).filterNot { it.id == messageId }
+        messageCache[chatId] = updated
+        _messages.value = filterForRetention(updated)
+        scheduleSaveChatMessages(chatId, updated)
+        onStateChanged?.invoke()
         onDataChanged?.invoke()
     }
 
@@ -270,13 +329,14 @@ class ChatRelay {
         appContext?.getSharedPreferences("graviton_prefs", Context.MODE_PRIVATE)
             ?.edit()?.putString("chat_retention", mode.name)?.apply()
         pruneExpired()
+        onStateChanged?.invoke()
     }
 
     @Synchronized
     fun exportBackupJson(): String {
         val chatsArr = JSONArray()
         for (chat in _chats.value) {
-            val msgs = loadChatMessagesRaw(chat.id)
+            val msgs = getMessagesRawLocked(chat.id)
             val msgArr = JSONArray()
             for (m in msgs) {
                 msgArr.put(
@@ -290,6 +350,7 @@ class ChatRelay {
                         .put("fileName", m.fileName ?: "")
                         .put("mimeType", m.mimeType ?: "")
                         .put("senderType", resolveSenderType(m.sender, m.senderType))
+                        .put("isPinned", m.isPinned)
                 )
             }
             chatsArr.put(
@@ -305,7 +366,7 @@ class ChatRelay {
         }
         return JSONObject()
             .put("app", "GravitonDrop")
-            .put("version", 2)
+            .put("version", 3)
             .put("exportedAt", System.currentTimeMillis())
             .put("retention", _retention.value.name)
             .put("chats", chatsArr)
@@ -354,7 +415,8 @@ class ChatRelay {
                             fileId = mObj.optString("fileId", "").ifEmpty { null },
                             fileName = mObj.optString("fileName", "").ifEmpty { null },
                             mimeType = mObj.optString("mimeType", "").ifEmpty { null },
-                            senderType = resolveSenderType(sender, mObj.optString("senderType", ""))
+                            senderType = resolveSenderType(sender, mObj.optString("senderType", "")),
+                            isPinned = mObj.optBoolean("isPinned", false)
                         )
                     )
                 }
@@ -362,12 +424,13 @@ class ChatRelay {
 
             val existing = existingMap[cid]
             if (existing != null) {
-                val localMsgs = loadChatMessagesRaw(cid)
+                val localMsgs = getMessagesRawLocked(cid)
                 val seenIds = localMsgs.map { it.id }.toHashSet()
                 val fresh = incomingMsgs.filter { seenIds.add(it.id) }
                 if (fresh.isNotEmpty()) {
                     val merged = (localMsgs + fresh).sortedBy { it.epochMs }
-                    saveChatMessages(cid, merged)
+                    messageCache[cid] = merged
+                    scheduleSaveChatMessages(cid, merged)
                     addedMessages += fresh.size
                 }
                 existingMap[cid] = existing.copy(
@@ -377,7 +440,8 @@ class ChatRelay {
                 )
             } else {
                 val sorted = incomingMsgs.sortedBy { it.epochMs }
-                saveChatMessages(cid, sorted)
+                messageCache[cid] = sorted
+                scheduleSaveChatMessages(cid, sorted)
                 existingMap[cid] = ChatSummary(cid, title, createdAt, updatedAt, peerKey, deviceType)
                 addedMessages += sorted.size
             }
@@ -391,15 +455,17 @@ class ChatRelay {
 
         if (wasSingleEmptyMain && restoredChats > 0) {
             val oldMainId = _chats.value.first().id
-            if (oldMainId != newestRestoredId && loadChatMessagesRaw(oldMainId).isEmpty()) {
+            if (oldMainId != newestRestoredId && getMessagesRawLocked(oldMainId).isEmpty()) {
                 existingMap.remove(oldMainId)
-                chatFile(oldMainId)?.delete()
+                messageCache.remove(oldMainId)
+                val f = chatFile(oldMainId)
+                diskWriter.execute { runCatching { f?.delete() } }
             }
         }
 
         val finalChats = existingMap.values.sortedByDescending { it.updatedAt }
         _chats.value = finalChats
-        saveIndex()
+        scheduleSaveIndex(finalChats)
 
         val targetId = when {
             wasSingleEmptyMain && newestRestoredId != null -> newestRestoredId
@@ -409,7 +475,7 @@ class ChatRelay {
         if (targetId != null) {
             switchChat(targetId)
         }
-
+        onStateChanged?.invoke()
         return ChatRestoreStats(chatsCount = restoredChats, addedMessages = addedMessages)
     }
 
@@ -436,7 +502,7 @@ class ChatRelay {
         val file = indexFile() ?: return
         if (!file.exists()) return
         try {
-            val arr = JSONArray(file.readText())
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
             val list = mutableListOf<ChatSummary>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -466,50 +532,50 @@ class ChatRelay {
         val kept = mutableListOf<ChatSummary>()
         for (chat in _chats.value) {
             if (chat.updatedAt < cutoff) {
-                chatFile(chat.id)?.delete()
+                messageCache.remove(chat.id)
+                val f = chatFile(chat.id)
+                diskWriter.execute { runCatching { f?.delete() } }
             } else {
                 kept.add(chat)
             }
         }
         _chats.value = kept
-        saveIndex()
+        scheduleSaveIndex(kept)
 
         val activeId = _activeChatId.value
         if (activeId.isNotEmpty()) {
             if (kept.none { it.id == activeId }) {
                 if (kept.isNotEmpty()) switchChat(kept.first().id) else createNewChat("Main Chat", notifyChange = false)
             } else {
-                val freshMsgs = _messages.value.filter { it.epochMs >= cutoff }
+                val freshMsgs = getMessagesRawLocked(activeId).filter { it.epochMs >= cutoff || it.isPinned }
+                messageCache[activeId] = freshMsgs
                 if (freshMsgs.size != _messages.value.size) {
                     _messages.value = freshMsgs
-                    saveChatMessages(activeId, freshMsgs)
+                    scheduleSaveChatMessages(activeId, freshMsgs)
                 }
             }
         }
     }
 
-    private fun saveIndex() {
-        val file = indexFile() ?: return
-        val arr = JSONArray()
-        _chats.value.forEach { c ->
-            arr.put(
-                JSONObject()
-                    .put("id", c.id)
-                    .put("title", c.title)
-                    .put("createdAt", c.createdAt)
-                    .put("updatedAt", c.updatedAt)
-                    .put("peerKey", c.peerKey ?: "")
-                    .put("deviceType", c.deviceType)
-            )
-        }
-        runCatching { file.writeText(arr.toString()) }
+    private fun getMessagesRawLocked(chatId: String): List<ChatMessage> {
+        messageCache[chatId]?.let { return it }
+        val loaded = readChatMessagesFromDisk(chatId)
+        messageCache[chatId] = loaded
+        return loaded
     }
 
-    private fun loadChatMessagesRaw(chatId: String): List<ChatMessage> {
+    private fun filterForRetention(raw: List<ChatMessage>): List<ChatMessage> {
+        val mode = _retention.value
+        if (mode == ChatRetention.NEVER) return raw
+        val cutoff = System.currentTimeMillis() - mode.maxAgeMs
+        return raw.filter { it.epochMs >= cutoff || it.isPinned }
+    }
+
+    private fun readChatMessagesFromDisk(chatId: String): List<ChatMessage> {
         val file = chatFile(chatId) ?: return emptyList()
         if (!file.exists()) return emptyList()
         return try {
-            val arr = JSONArray(file.readText())
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
             val list = mutableListOf<ChatMessage>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -524,7 +590,8 @@ class ChatRelay {
                         fileId = o.optString("fileId", "").ifEmpty { null },
                         fileName = o.optString("fileName", "").ifEmpty { null },
                         mimeType = o.optString("mimeType", "").ifEmpty { null },
-                        senderType = resolveSenderType(sender, o.optString("senderType", ""))
+                        senderType = resolveSenderType(sender, o.optString("senderType", "")),
+                        isPinned = o.optBoolean("isPinned", false)
                     )
                 )
             }
@@ -534,29 +601,60 @@ class ChatRelay {
         }
     }
 
-    private fun loadChatMessages(chatId: String): List<ChatMessage> {
-        val mode = _retention.value
-        val cutoff = if (mode == ChatRetention.NEVER) 0L else System.currentTimeMillis() - mode.maxAgeMs
-        return loadChatMessagesRaw(chatId).filter { mode == ChatRetention.NEVER || it.epochMs >= cutoff }
+    private fun scheduleSaveIndex(snapshot: List<ChatSummary>) {
+        val target = indexFile() ?: return
+        diskWriter.execute {
+            val arr = JSONArray()
+            snapshot.forEach { c ->
+                arr.put(
+                    JSONObject()
+                        .put("id", c.id)
+                        .put("title", c.title)
+                        .put("createdAt", c.createdAt)
+                        .put("updatedAt", c.updatedAt)
+                        .put("peerKey", c.peerKey ?: "")
+                        .put("deviceType", c.deviceType)
+                )
+            }
+            atomicWriteText(target, arr.toString())
+        }
     }
 
-    private fun saveChatMessages(chatId: String, list: List<ChatMessage>) {
-        val file = chatFile(chatId) ?: return
-        val arr = JSONArray()
-        list.forEach { m ->
-            arr.put(
-                JSONObject()
-                    .put("id", m.id)
-                    .put("sender", m.sender)
-                    .put("text", m.text)
-                    .put("timestamp", m.timestamp)
-                    .put("epochMs", m.epochMs)
-                    .put("fileId", m.fileId ?: "")
-                    .put("fileName", m.fileName ?: "")
-                    .put("mimeType", m.mimeType ?: "")
-                    .put("senderType", resolveSenderType(m.sender, m.senderType))
-            )
+    private fun scheduleSaveChatMessages(chatId: String, snapshot: List<ChatMessage>) {
+        val target = chatFile(chatId) ?: return
+        diskWriter.execute {
+            val arr = JSONArray()
+            snapshot.forEach { m ->
+                arr.put(
+                    JSONObject()
+                        .put("id", m.id)
+                        .put("sender", m.sender)
+                        .put("text", m.text)
+                        .put("timestamp", m.timestamp)
+                        .put("epochMs", m.epochMs)
+                        .put("fileId", m.fileId ?: "")
+                        .put("fileName", m.fileName ?: "")
+                        .put("mimeType", m.mimeType ?: "")
+                        .put("senderType", resolveSenderType(m.sender, m.senderType))
+                        .put("isPinned", m.isPinned)
+                )
+            }
+            atomicWriteText(target, arr.toString())
         }
-        runCatching { file.writeText(arr.toString()) }
+    }
+
+    private fun atomicWriteText(target: File, text: String) {
+        runCatching {
+            val parent = target.parentFile ?: return
+            if (!parent.exists()) parent.mkdirs()
+            val tmp = File(parent, "${target.name}.tmp")
+            tmp.writeText(text, Charsets.UTF_8)
+            if (target.exists() && !tmp.renameTo(target)) {
+                target.writeText(text, Charsets.UTF_8)
+                runCatching { tmp.delete() }
+            } else if (!target.exists()) {
+                tmp.renameTo(target)
+            }
+        }
     }
 }

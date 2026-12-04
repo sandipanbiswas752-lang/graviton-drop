@@ -50,7 +50,20 @@ data class PeerDevice(
     val port: Int,
     val lastSeenMs: Long,
     val isTrusted: Boolean = false,
-    val isReady: Boolean = false
+    val isReady: Boolean = false,
+    val isDirectHotspot: Boolean = false,
+    val directSsid: String = "",
+    val directPass: String = ""
+)
+
+data class DirectHostState(
+    val isHosting: Boolean = false,
+    val isJoining: Boolean = false,
+    val ssid: String = "",
+    val passphrase: String = "",
+    val statusText: String = "",
+    val connectedDirectIp: String = "",
+    val bleAdvertising: Boolean = false
 )
 
 data class TrustedPeer(
@@ -58,6 +71,22 @@ data class TrustedPeer(
     val alias: String,
     val token: String,
     val addedAt: Long
+)
+
+data class TrustedBrowser(
+    val clientId: String,
+    val name: String,
+    val token: String,
+    val addedAt: Long
+)
+
+data class ConnectedBrowser(
+    val clientId: String,
+    val name: String,
+    val ip: String,
+    val lastSeenMs: Long,
+    val isTrusted: Boolean = false,
+    val isOnline: Boolean = true
 )
 
 data class IncomingConnectionRequest(
@@ -119,7 +148,8 @@ data class ChatMessage(
     val fileId: String? = null,
     val fileName: String? = null,
     val mimeType: String? = null,
-    val senderType: String = ""
+    val senderType: String = "",
+    val isPinned: Boolean = false
 )
 
 data class ChatSummary(
@@ -144,7 +174,9 @@ enum class ChatRetention(val label: String, val fullLabel: String, val maxAgeMs:
 data class ServerState(
     val isRunning: Boolean = false,
     val url: String = "",
+    val stableUrl: String = "",
     val pin: String = "",
     val statusNote: String = "Offline",
-    val connectedClient: String = ""
+    val connectedClient: String = "",
+    val isWaitingForNetwork: Boolean = false
 )

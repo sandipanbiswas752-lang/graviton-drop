@@ -1,4 +1,5 @@
 -keep class fi.iki.elonen.** { *; }
 -dontwarn fi.iki.elonen.**
 -keep class com.beamlocal.app.features.transfer.TransferService { *; }
+-keep class com.beamlocal.app.features.transfer.ScreenMirrorService { *; }
 -keep class com.beamlocal.app.features.quicktile.ReceiveTileService { *; }

@@ -38,6 +38,48 @@ object CraftIcons {
         }.build()
     }
 
+    val WhatsApp: ImageVector by lazy {
+        strokeIcon("WhatsApp", strokeWidth = 1.85f) {
+            moveTo(20.5f, 11.7f)
+            curveTo(20.5f, 16.4f, 16.7f, 20.2f, 12f, 20.2f)
+            curveTo(10.5f, 20.2f, 9.1f, 19.8f, 7.9f, 19.1f)
+            lineTo(3.5f, 20.5f)
+            lineTo(4.9f, 16.2f)
+            curveTo(4.1f, 14.9f, 3.6f, 13.4f, 3.6f, 11.7f)
+            curveTo(3.6f, 7.0f, 7.4f, 3.2f, 12.0f, 3.2f)
+            curveTo(16.7f, 3.2f, 20.5f, 7.0f, 20.5f, 11.7f)
+            close()
+            moveTo(9.4f, 8.6f)
+            curveTo(9.1f, 8.6f, 8.7f, 9.0f, 8.7f, 9.8f)
+            curveTo(8.7f, 11.0f, 9.6f, 12.6f, 11.0f, 13.8f)
+            curveTo(12.3f, 15.0f, 13.7f, 15.4f, 14.7f, 15.4f)
+            curveTo(15.4f, 15.4f, 15.8f, 14.9f, 15.9f, 14.4f)
+            lineTo(14.6f, 13.5f)
+            lineTo(13.8f, 14.0f)
+            curveTo(13.1f, 13.7f, 11.9f, 12.6f, 11.2f, 11.6f)
+            lineTo(11.7f, 10.7f)
+            lineTo(10.8f, 9.1f)
+            close()
+        }
+    }
+
+    val Power: ImageVector by lazy {
+        strokeIcon("Power", strokeWidth = 2.1f) {
+            moveTo(12f, 2.8f); lineTo(12f, 11.5f)
+            moveTo(16.95f, 6.2f)
+            curveTo(19.1f, 7.75f, 20.5f, 10.25f, 20.5f, 13.1f)
+            curveTo(20.5f, 17.8f, 16.7f, 21.5f, 12f, 21.5f)
+            curveTo(7.3f, 21.5f, 3.5f, 17.8f, 3.5f, 13.1f)
+            curveTo(3.5f, 10.25f, 4.9f, 7.75f, 7.05f, 6.2f)
+        }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        strokeIcon("ChevronDown", strokeWidth = 2.3f) {
+            moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
+        }
+    }
+
     val Image: ImageVector by lazy {
         strokeIcon("Image") {
             moveTo(4f, 4f); lineTo(20f, 4f); lineTo(20f, 20f); lineTo(4f, 20f); close()
@@ -50,7 +92,7 @@ object CraftIcons {
             moveTo(20f, 15.5f); lineTo(15.2f, 10.7f); lineTo(6.5f, 19.5f)
         }
     }
-    
+
     val Share: ImageVector by lazy {
         strokeIcon("Share") {
             moveTo(18f, 3f)
@@ -197,6 +239,23 @@ object CraftIcons {
         strokeIcon("Laptop") {
             moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 16f); lineTo(4f, 16f); close()
             moveTo(2f, 19f); lineTo(22f, 19f)
+        }
+    }
+
+    val Cast: ImageVector by lazy {
+        strokeIcon("Cast") {
+            moveTo(2f, 16.1f)
+            curveTo(5.2f, 16.1f, 7.9f, 18.8f, 7.9f, 22f)
+            moveTo(2f, 12.1f)
+            curveTo(7.5f, 12.1f, 11.9f, 16.5f, 11.9f, 22f)
+            moveTo(2f, 20f); lineTo(2.01f, 20f)
+            moveTo(2f, 8f); lineTo(2f, 5f)
+            curveTo(2f, 3.9f, 2.9f, 3f, 4f, 3f)
+            lineTo(20f, 3f)
+            curveTo(21.1f, 3f, 22f, 3.9f, 22f, 5f)
+            lineTo(22f, 19f)
+            curveTo(22f, 20.1f, 21.1f, 21f, 20f, 21f)
+            lineTo(15f, 21f)
         }
     }
 

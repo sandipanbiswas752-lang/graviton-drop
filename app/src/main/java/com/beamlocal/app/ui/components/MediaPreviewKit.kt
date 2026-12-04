@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +80,7 @@ import com.beamlocal.app.ui.theme.CraftShapes
 import com.beamlocal.app.ui.theme.tactileClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -88,7 +89,6 @@ import java.io.InputStream
 import java.util.Locale
 
 object MediaThumbCache {
-    // Strictly capped at 4 MB so older 2-4 GB RAM phones stay fast and crash-free
     private val cache = object : LruCache<String, Bitmap>(4 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
@@ -337,7 +337,6 @@ private fun detectPreviewKind(fileName: String, mimeType: String): PreviewKind {
     }
 }
 
-// Backward-compatible wrapper so existing callers automatically get the upgraded curvy preview kit
 @Composable
 fun QuickImagePreviewDialog(
     fileName: String,
@@ -363,6 +362,7 @@ fun QuickFilePreviewDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val kind = remember(fileName, mimeType) { detectPreviewKind(fileName, mimeType) }
     val badge = remember(fileName, mimeType) { resolveFileBadge(fileName, mimeType) }
@@ -422,31 +422,49 @@ fun QuickFilePreviewDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedButton(
                         onClick = { openFileExternal(context, uri, mimeType) },
                         shape = CraftShapes.Button,
                         border = BorderStroke(1.dp, colors.outline),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = when (kind) {
-                                PreviewKind.IMAGE -> "OPEN GALLERY"
-                                else -> "OPEN IN APP"
-                            },
+                            text = "OPEN",
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
+                            fontSize = 10.5.sp
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                WhatsAppShareHelper.forwardFileToWhatsApp(context, uri, mimeType, fileName)
+                            }
+                        },
+                        shape = CraftShapes.Button,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1.2f)
+                    ) {
+                        Text(
+                            text = "WHATSAPP",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            color = Color.White
                         )
                     }
                     Button(
                         onClick = onDismiss,
                         shape = CraftShapes.Button,
                         colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("CLOSE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("CLOSE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
                     }
                 }
             }
@@ -493,7 +511,7 @@ private fun InlineImagePreviewBody(fileName: String, uri: Uri) {
                 color = colors.onSurfaceVariant
             )
             else -> Text(
-                text = "Inline preview unavailable.\nTap OPEN GALLERY below.",
+                text = "Inline preview unavailable.\nTap OPEN below.",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = colors.onSurfaceVariant,
@@ -540,7 +558,7 @@ private fun InlineAudioPreviewBody(
 
         if (!ok) {
             runCatching { mp.release() }
-            errorMsg = "Cannot play this audio format inline. Tap OPEN IN APP."
+            errorMsg = "Cannot play this audio format inline. Tap OPEN."
         }
 
         onDispose {
@@ -574,7 +592,6 @@ private fun InlineAudioPreviewBody(
                 textAlign = TextAlign.Center
             )
         } else {
-            // Circular Play / Pause button
             Box(
                 modifier = Modifier
                     .size(60.dp)
@@ -708,7 +725,7 @@ private fun InlinePdfPreviewBody(uri: Uri) {
             }
         }
         if (opened.isFailure) {
-            errorMsg = "Password-protected or unreadable PDF. Tap OPEN IN APP."
+            errorMsg = "Password-protected or unreadable PDF. Tap OPEN."
             loading = false
         }
 
@@ -732,9 +749,9 @@ private fun InlinePdfPreviewBody(uri: Uri) {
                 if (pageIndex !in 0 until r.pageCount) return@synchronized null
                 runCatching {
                     r.openPage(pageIndex).use { page ->
-                        val targetW = 920
+                        val targetW = 720
                         val scale = targetW.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val targetH = (page.height * scale).toInt().coerceIn(200, 1450)
+                        val targetH = (page.height * scale).toInt().coerceIn(180, 1120)
                         val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                         bmp.eraseColor(android.graphics.Color.WHITE)
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -746,7 +763,7 @@ private fun InlinePdfPreviewBody(uri: Uri) {
         pageBitmap = rendered
         loading = false
         if (rendered == null && errorMsg == null) {
-            errorMsg = "Could not render PDF page. Tap OPEN IN APP."
+            errorMsg = "Could not render PDF page. Tap OPEN."
         }
     }
 
@@ -914,7 +931,7 @@ private fun GenericFileInfoBody(
             )
         }
         Text(
-            text = "Tap OPEN IN APP below to view with your installed app.",
+            text = "Tap OPEN to view or WHATSAPP to forward directly.",
             fontSize = 11.5.sp,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center

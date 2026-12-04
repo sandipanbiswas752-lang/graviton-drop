@@ -1,4 +1,4 @@
-﻿# Signing keys & local secrets (NEVER commit)
+# Signing keys & local secrets (NEVER commit)
 *.jks
 *.keystore
 keystore.properties
@@ -20,3 +20,6 @@ Thumbs.db
 BeamLocal_codebase.txt
 
 .kotlin/
+
+# Safety ignores
+BeamLocal_turn2_ui.txt

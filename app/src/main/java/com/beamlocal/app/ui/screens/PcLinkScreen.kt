@@ -1,11 +1,13 @@
 package com.beamlocal.app.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -72,6 +74,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -82,10 +86,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -106,9 +110,13 @@ import com.beamlocal.app.core.ChatMessage
 import com.beamlocal.app.core.ChatRetention
 import com.beamlocal.app.core.SharedFileItem
 import com.beamlocal.app.features.transfer.AudioRecorderHelper
+import com.beamlocal.app.features.transfer.ScreenMirrorEngine
+import com.beamlocal.app.features.transfer.ScreenMirrorService
 import com.beamlocal.app.ui.components.CraftIcons
 import com.beamlocal.app.ui.components.FileThumbnailBox
 import com.beamlocal.app.ui.components.QuickFilePreviewDialog
+import com.beamlocal.app.ui.components.WhatsAppShareHelper
+import com.beamlocal.app.ui.components.WhatsAppStatusesDialog
 import com.beamlocal.app.ui.components.openFileExternal
 import com.beamlocal.app.ui.theme.CraftShapes
 import com.beamlocal.app.ui.theme.LiveStatusDot
@@ -116,6 +124,7 @@ import com.beamlocal.app.ui.theme.confirmHaptic
 import com.beamlocal.app.ui.theme.tactileClickable
 import com.beamlocal.app.ui.theme.tickHaptic
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -141,16 +150,30 @@ private data class WallpaperStyle(
     val showPattern: Boolean
 )
 
+private data class BrowserTrustItem(
+    val clientId: String,
+    val name: String,
+    val ip: String,
+    val isOnline: Boolean,
+    val isTrusted: Boolean
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
     val context = LocalContext.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
+
     val darkGraphite by AppRegistry.trustStore.useDarkGraphite.collectAsState()
     val autoHideUrl by AppRegistry.trustStore.autoHideUrlOnConnect.collectAsState()
+    val shareWhatsAppToPc by AppRegistry.trustStore.shareWhatsAppToPc.collectAsState()
     val wallpaperPref by AppRegistry.trustStore.chatWallpaper.collectAsState()
+    val trustedBrowsers by AppRegistry.trustStore.trustedBrowsers.collectAsState()
 
     val serverState by AppRegistry.serverState.collectAsState()
+    val isMirroring by ScreenMirrorEngine.isMirroring.collectAsState()
+    val connectedBrowsers by AppRegistry.connectedBrowsers.collectAsState()
     val sharedFiles by AppRegistry.sharedFiles.collectAsState()
     val chats by AppRegistry.chatRelay.chats.collectAsState()
     val activeChatId by AppRegistry.chatRelay.activeChatId.collectAsState()
@@ -173,7 +196,10 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
     var copiedKey by remember { mutableStateOf<String?>(null) }
     var showAttachTray by remember { mutableStateOf(false) }
     var linkPanelExpanded by remember {
-        mutableStateOf(serverState.isRunning && !(autoHideUrl && serverState.connectedClient.isNotBlank()))
+        mutableStateOf(
+            serverState.isRunning &&
+                (serverState.isWaitingForNetwork || !(autoHideUrl && serverState.connectedClient.isNotBlank()))
+        )
     }
 
     var showSearch by remember { mutableStateOf(false) }
@@ -183,11 +209,38 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
     var showRetDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showTrustedPcsDialog by remember { mutableStateOf(false) }
+    var showWaStatusesDialog by remember { mutableStateOf(false) }
 
-    // Automatically hide the URL/PIN card once a laptop browser connects, and reveal it when waiting
-    LaunchedEffect(serverState.isRunning, serverState.connectedClient, autoHideUrl) {
+    val browserTrustRows = remember(connectedBrowsers, trustedBrowsers) {
+        val map = LinkedHashMap<String, BrowserTrustItem>()
+        connectedBrowsers.forEach { b ->
+            map[b.clientId] = BrowserTrustItem(
+                clientId = b.clientId,
+                name = b.name,
+                ip = b.ip,
+                isOnline = b.isOnline,
+                isTrusted = trustedBrowsers.any { it.clientId == b.clientId }
+            )
+        }
+        trustedBrowsers.forEach { t ->
+            if (!map.containsKey(t.clientId)) {
+                map[t.clientId] = BrowserTrustItem(
+                    clientId = t.clientId,
+                    name = t.name,
+                    ip = "",
+                    isOnline = false,
+                    isTrusted = true
+                )
+            }
+        }
+        map.values.toList()
+    }
+
+    LaunchedEffect(serverState.isRunning, serverState.connectedClient, autoHideUrl, serverState.isWaitingForNetwork) {
         linkPanelExpanded = when {
             !serverState.isRunning -> false
+            serverState.isWaitingForNetwork -> true
             serverState.connectedClient.isNotBlank() && autoHideUrl -> false
             else -> true
         }
@@ -207,9 +260,75 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
         copiedKey = key
     }
 
+    fun toggleBrowserTrust(row: BrowserTrustItem, wantTrusted: Boolean) {
+        view.confirmHaptic()
+        AppRegistry.setBrowserTrusted(
+            clientId = row.clientId,
+            clientName = row.name,
+            trusted = wantTrusted,
+            revokeActiveSession = !wantTrusted
+        )
+        Toast.makeText(
+            context,
+            if (wantTrusted) "${row.name} trusted (zero-PIN reconnect)" else "${row.name} untrusted (PIN required)",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    fun toggleWhatsAppBridge() {
+        view.confirmHaptic()
+        val next = !shareWhatsAppToPc
+        AppRegistry.trustStore.setShareWhatsAppToPc(next)
+        Toast.makeText(
+            context,
+            if (next) "WhatsApp Bridge ON (Media & Statuses ready in PC Link)" else "WhatsApp Bridge OFF",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    val mirrorConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val data = res.data
+        if (res.resultCode == Activity.RESULT_OK && data != null) {
+            if (!AppRegistry.serverState.value.isRunning) {
+                AppRegistry.startPcLink(context)
+            }
+            ScreenMirrorService.start(context, res.resultCode, data)
+            Toast.makeText(context, "Live screen share active in PC Link → Live Screen tab", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(context, "Screen sharing cancelled", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun toggleScreenMirror() {
+        view.confirmHaptic()
+        if (isMirroring) {
+            ScreenMirrorService.stop(context)
+            Toast.makeText(context, "Live screen share stopped", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!serverState.isRunning) {
+            AppRegistry.startPcLink(context)
+        }
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mpm == null) {
+            Toast.makeText(context, "Screen capture unavailable on this device", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching {
+            mirrorConsentLauncher.launch(mpm.createScreenCaptureIntent())
+        }.onFailure {
+            Toast.makeText(context, "Could not launch screen share prompt", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val activeChat = chats.firstOrNull { it.id == activeChatId }
     val activeChatTitle = activeChat?.title ?: "Main Chat"
     val activeDeviceType = activeChat?.deviceType ?: "GENERAL"
+
+    val pinnedMessages = remember(messages) { messages.filter { it.isPinned }.reversed() }
+    var pinnedCursor by remember(activeChatId, pinnedMessages.size) { mutableIntStateOf(0) }
 
     val chatRows = remember(messages, searchQuery) {
         val filtered = if (searchQuery.isBlank()) messages
@@ -373,10 +492,13 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
     }
 
     val colors = MaterialTheme.colorScheme
+    val waGreen = Color(0xFF16A34A)
+    val pinAmber = if (darkGraphite) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val dangerRed = Color(0xFFDC2626)
     val wallpaper = remember(wallpaperPref, darkGraphite) { resolveWallpaperStyle(wallpaperPref, darkGraphite) }
     val contactAccent = when (activeDeviceType) {
         "LAPTOP" -> Color(0xFF2563EB)
-        "PHONE" -> Color(0xFF16A34A)
+        "PHONE" -> waGreen
         else -> colors.primary
     }
 
@@ -387,6 +509,104 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
             mimeType = att.mimeType,
             sizeBytes = att.sizeBytes,
             onDismiss = { previewAttached = null }
+        )
+    }
+
+    if (showWaStatusesDialog) {
+        WhatsAppStatusesDialog(onDismiss = { showWaStatusesDialog = false })
+    }
+
+    if (showTrustedPcsDialog) {
+        AlertDialog(
+            onDismissRequest = { showTrustedPcsDialog = false },
+            shape = CraftShapes.Dialog,
+            title = {
+                Text("Connected & Trusted PCs", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "New PC browsers start Untrusted (PIN required). Turn Trusted ON for instant zero-PIN auto-reconnect.",
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariant
+                    )
+                    if (browserTrustRows.isEmpty()) {
+                        Text(
+                            text = "No PC browser has connected yet. Open the PC Link URL on your laptop first.",
+                            fontSize = 12.5.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    } else {
+                        browserTrustRows.forEach { row ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.background, CraftShapes.InnerCard)
+                                    .border(
+                                        1.dp,
+                                        if (row.isTrusted) waGreen.copy(alpha = 0.55f) else colors.outline,
+                                        CraftShapes.InnerCard
+                                    )
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = row.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(if (row.isOnline) "Online" else "Offline")
+                                            append(" · ")
+                                            append(if (row.isTrusted) "Trusted (Zero-PIN)" else "Untrusted (PIN)")
+                                            if (row.ip.isNotBlank()) append(" · ${row.ip}")
+                                        },
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.5.sp,
+                                        color = if (row.isTrusted) waGreen else colors.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Switch(
+                                        checked = row.isTrusted,
+                                        onCheckedChange = { toggleBrowserTrust(row, it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = waGreen
+                                        )
+                                    )
+                                    if (!row.isOnline) {
+                                        Text(
+                                            text = "×",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = dangerRed,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    view.tickHaptic()
+                                                    AppRegistry.removeBrowserRecord(row.clientId)
+                                                }
+                                                .padding(horizontal = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTrustedPcsDialog = false }) {
+                    Text("DONE", fontFamily = FontFamily.Monospace)
+                }
+            }
         )
     }
 
@@ -409,7 +629,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                         Toast.makeText(context, "Chat deleted", Toast.LENGTH_SHORT).show()
                     },
                     shape = CraftShapes.Button,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                    colors = ButtonDefaults.buttonColors(containerColor = dangerRed)
                 ) {
                     Text("DELETE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
@@ -517,7 +737,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                 .consumeWindowInsets(innerPadding)
                 .imePadding()
         ) {
-            // Single Compact WhatsApp-Style Top Contact Header (frees ~150dp+ vertical chat space!)
+            // Spacious Top Header: Menu | Avatar | Chat Dropdown + Tap-for-Link Status | Permanent WA Icon | START/STOP | ⋮
             Surface(
                 color = colors.surface,
                 shadowElevation = 2.dp,
@@ -527,14 +747,13 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 9.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        // Drawer Menu Button
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(36.dp)
                                 .tactileClickable(pressedScale = 0.90f, onClick = onOpenDrawer)
                                 .background(colors.background, CraftShapes.Button)
                                 .border(1.dp, colors.outline, CraftShapes.Button),
@@ -543,74 +762,105 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                             Icon(CraftIcons.Menu, contentDescription = "Menu", tint = colors.onSurface, modifier = Modifier.size(18.dp))
                         }
 
-                        // Tappable Contact Avatar + Device Name (opens Chat Switcher)
-                        Box(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tactileClickable(pressedScale = 0.98f) { showChatMenu = true },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(9.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .background(contactAccent.copy(alpha = 0.14f), CircleShape)
-                                        .border(1.2.dp, contactAccent.copy(alpha = 0.45f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = when (activeDeviceType) {
-                                            "LAPTOP" -> CraftIcons.Laptop
-                                            "PHONE" -> CraftIcons.Phone
-                                            else -> CraftIcons.PhoneShare
-                                        },
-                                        contentDescription = activeDeviceType,
-                                        tint = contactAccent,
-                                        modifier = Modifier.size(17.dp)
-                                    )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .tactileClickable(pressedScale = 0.92f) {
+                                    if (serverState.isRunning) {
+                                        linkPanelExpanded = !linkPanelExpanded
+                                    } else {
+                                        startLinkServer()
+                                    }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = activeChatTitle,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.5.sp,
-                                            color = colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        Text(
-                                            text = " ▾",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = contactAccent
-                                        )
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                .background(contactAccent.copy(alpha = 0.14f), CircleShape)
+                                .border(1.2.dp, contactAccent.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when (activeDeviceType) {
+                                    "LAPTOP" -> CraftIcons.Laptop
+                                    "PHONE" -> CraftIcons.Phone
+                                    else -> CraftIcons.PhoneShare
+                                },
+                                contentDescription = activeDeviceType,
+                                tint = contactAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        // Center: Separate easy-tap Chat Switcher (top) + Tap-for-Link Status (bottom)
+                        Box(modifier = Modifier.weight(1f)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tactileClickable(pressedScale = 0.97f) { showChatMenu = true },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = activeChatTitle,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.5.sp,
+                                        color = colors.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .background(contactAccent.copy(alpha = 0.13f), CircleShape)
+                                            .border(1.dp, contactAccent.copy(alpha = 0.35f), CircleShape),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        LiveStatusDot(isLive = serverState.isRunning, size = 5.5.dp)
-                                        Text(
-                                            text = when {
-                                                !serverState.isRunning -> "Offline · Tap START"
-                                                serverState.connectedClient.isNotBlank() -> "Connected · ${chats.size} chat${if (chats.size == 1) "" else "s"}"
-                                                else -> "Waiting · PIN ${serverState.pin}"
-                                            },
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (serverState.isRunning && serverState.connectedClient.isNotBlank()) {
-                                                Color(0xFF16A34A)
-                                            } else {
-                                                colors.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                        Icon(
+                                            imageVector = CraftIcons.ChevronDown,
+                                            contentDescription = "Switch Chat",
+                                            tint = contactAccent,
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .tactileClickable(pressedScale = 0.96f) {
+                                            if (serverState.isRunning) {
+                                                linkPanelExpanded = !linkPanelExpanded
+                                            } else {
+                                                startLinkServer()
+                                            }
+                                        }
+                                        .padding(vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    LiveStatusDot(
+                                        isLive = serverState.isRunning && !serverState.isWaitingForNetwork,
+                                        size = 6.dp
+                                    )
+                                    Text(
+                                        text = when {
+                                            !serverState.isRunning -> "Offline · Tap START"
+                                            serverState.isWaitingForNetwork -> "Waiting Wi-Fi · Link"
+                                            serverState.connectedClient.isNotBlank() ->
+                                                if (linkPanelExpanded) "Connected · Hide link" else "Connected · View link"
+                                            else ->
+                                                if (linkPanelExpanded) "PIN ${serverState.pin} · Hide" else "PIN ${serverState.pin} · Link"
+                                        },
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.8.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when {
+                                            serverState.isRunning && serverState.isWaitingForNetwork -> pinAmber
+                                            serverState.isRunning && serverState.connectedClient.isNotBlank() -> waGreen
+                                            serverState.isRunning -> colors.primary
+                                            else -> colors.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
@@ -635,7 +885,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                                     fontSize = 9.sp,
                                                     color = when (chat.deviceType) {
                                                         "LAPTOP" -> Color(0xFF2563EB)
-                                                        "PHONE" -> Color(0xFF16A34A)
+                                                        "PHONE" -> waGreen
                                                         else -> colors.primary
                                                     }
                                                 )
@@ -674,53 +924,79 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                             }
                         }
 
-                        // Right Compact Action Controls: START/PIN + Red Delete + Overflow Menu
-                        if (!serverState.isRunning) {
-                            Text(
-                                text = "START",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = colors.onPrimary,
-                                modifier = Modifier
-                                    .tactileClickable(pressedScale = 0.92f) { startLinkServer() }
-                                    .background(colors.primary, CraftShapes.Pill)
-                                    .padding(horizontal = 11.dp, vertical = 7.dp)
-                            )
-                        } else {
-                            val pinHighlight = linkPanelExpanded
-                            Text(
-                                text = if (linkPanelExpanded) "HIDE" else "PIN",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = if (pinHighlight) colors.onPrimary else colors.primary,
-                                modifier = Modifier
-                                    .tactileClickable(pressedScale = 0.92f) {
-                                        linkPanelExpanded = !linkPanelExpanded
-                                    }
-                                    .background(
-                                        if (pinHighlight) colors.primary else colors.primary.copy(alpha = 0.12f),
-                                        CraftShapes.Pill
-                                    )
-                                    .border(1.dp, colors.primary.copy(alpha = 0.5f), CraftShapes.Pill)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-
-                        // Distinct Red Delete Button
+                        // Permanent WhatsApp Bridge Icon Toggle (Grey OFF -> Green ON, persists across sessions)
+                        val waBg by animateColorAsState(
+                            targetValue = if (shareWhatsAppToPc) waGreen.copy(alpha = 0.16f) else colors.background,
+                            animationSpec = tween(170),
+                            label = "waBtnBg"
+                        )
+                        val waBorder by animateColorAsState(
+                            targetValue = if (shareWhatsAppToPc) waGreen else colors.outline,
+                            animationSpec = tween(170),
+                            label = "waBtnBorder"
+                        )
+                        val waTint by animateColorAsState(
+                            targetValue = if (shareWhatsAppToPc) waGreen else colors.onSurfaceVariant.copy(alpha = 0.72f),
+                            animationSpec = tween(170),
+                            label = "waBtnTint"
+                        )
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .tactileClickable(pressedScale = 0.90f) { showDeleteConfirm = true }
-                                .background(Color(0xFFDC2626).copy(alpha = 0.11f), CircleShape)
-                                .border(1.dp, Color(0xFFDC2626).copy(alpha = 0.45f), CircleShape),
+                                .size(36.dp)
+                                .tactileClickable(pressedScale = 0.90f) { toggleWhatsAppBridge() }
+                                .background(waBg, CircleShape)
+                                .border(if (shareWhatsAppToPc) 1.4.dp else 1.dp, waBorder, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(CraftIcons.Trash, contentDescription = "Delete Chat", tint = Color(0xFFDC2626), modifier = Modifier.size(15.dp))
+                            Icon(
+                                imageVector = CraftIcons.WhatsApp,
+                                contentDescription = if (shareWhatsAppToPc) "WhatsApp Bridge ON" else "WhatsApp Bridge OFF",
+                                tint = waTint,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
 
-                        // Compact 3-Dot Overflow Menu
+                        // Direct START / STOP Power Button
+                        val running = serverState.isRunning
+                        Row(
+                            modifier = Modifier
+                                .tactileClickable(pressedScale = 0.92f) {
+                                    if (running) {
+                                        view.confirmHaptic()
+                                        AppRegistry.stopPcLink(context)
+                                    } else {
+                                        startLinkServer()
+                                    }
+                                }
+                                .background(
+                                    if (running) dangerRed.copy(alpha = 0.12f) else colors.primary,
+                                    CraftShapes.Pill
+                                )
+                                .border(
+                                    1.dp,
+                                    if (running) dangerRed.copy(alpha = 0.55f) else colors.primary,
+                                    CraftShapes.Pill
+                                )
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = CraftIcons.Power,
+                                contentDescription = if (running) "Stop Server" else "Start Server",
+                                tint = if (running) dangerRed else colors.onPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (running) "STOP" else "START",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.8.sp,
+                                color = if (running) dangerRed else colors.onPrimary
+                            )
+                        }
+
+                        // Overflow Menu (⋮)
                         Box {
                             Box(
                                 modifier = Modifier
@@ -743,6 +1019,90 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                         Toast.makeText(context, "New chat started", Toast.LENGTH_SHORT).show()
                                     }
                                 )
+                                if (serverState.isRunning) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (linkPanelExpanded) "Hide Link & PIN" else "Show Link & PIN", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            linkPanelExpanded = !linkPanelExpanded
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isMirroring) "Stop Live Screen Share" else "Live Screen / App Share",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isMirroring) dangerRed else colors.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        toggleScreenMirror()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text("Trusted PCs", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = "${trustedBrowsers.size}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                color = if (trustedBrowsers.isNotEmpty()) waGreen else colors.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showTrustedPcsDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "WhatsApp Bridge",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (shareWhatsAppToPc) waGreen else colors.onSurface
+                                            )
+                                            Text(
+                                                text = if (shareWhatsAppToPc) "ON" else "OFF",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                color = if (shareWhatsAppToPc) waGreen else colors.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        toggleWhatsAppBridge()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "WhatsApp Statuses (No Seen)",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = waGreen
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showWaStatusesDialog = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(if (showSearch) "Hide Search" else "Search Messages", fontSize = 13.sp) },
                                     onClick = {
@@ -751,15 +1111,6 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                         if (!showSearch) searchQuery = ""
                                     }
                                 )
-                                if (serverState.isRunning) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (linkPanelExpanded) "Hide URL & PIN" else "Show URL & PIN", fontSize = 13.sp) },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            linkPanelExpanded = !linkPanelExpanded
-                                        }
-                                    )
-                                }
                                 DropdownMenuItem(
                                     text = { Text("Auto-Delete (${retention.fullLabel})", fontSize = 13.sp) },
                                     onClick = {
@@ -774,29 +1125,66 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                         showExportDialog = true
                                     }
                                 )
-                                if (serverState.isRunning) {
-                                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Stop PC Link Server",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFDC2626)
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            view.confirmHaptic()
-                                            AppRegistry.stopPcLink(context)
-                                        }
-                                    )
-                                }
+                                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Delete This Chat",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = dangerRed
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
                             }
                         }
                     }
 
-                    // Collapsible URL & PIN Card (auto-hides after browser connects, 1-tap PIN pill to reveal)
+                    // Slim Live Screen Share active banner (tap to stop immediately)
+                    AnimatedVisibility(
+                        visible = isMirroring,
+                        enter = fadeIn(tween(150)) + expandVertically(),
+                        exit = fadeOut(tween(130)) + shrinkVertically()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 10.dp, bottom = 7.dp)
+                                .tactileClickable(pressedScale = 0.99f) { toggleScreenMirror() }
+                                .background(dangerRed.copy(alpha = 0.12f), CraftShapes.Chip)
+                                .border(1.dp, dangerRed.copy(alpha = 0.5f), CraftShapes.Chip)
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Box(modifier = Modifier.size(7.dp).background(dangerRed, CircleShape))
+                                Text(
+                                    text = "LIVE SCREEN SHARE ACTIVE",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = dangerRed
+                                )
+                            }
+                            Text(
+                                text = "STOP",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .background(dangerRed, CraftShapes.Pill)
+                                    .padding(horizontal = 9.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    // Collapsible URL, PIN, Live Screen Share & Connected/Trusted PCs Card
                     AnimatedVisibility(
                         visible = serverState.isRunning && linkPanelExpanded,
                         enter = fadeIn(tween(180)) + expandVertically(),
@@ -809,70 +1197,311 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                 .fillMaxWidth()
                                 .padding(start = 10.dp, end = 10.dp, bottom = 9.dp)
                                 .background(colors.background, CraftShapes.InnerCard)
-                                .border(1.dp, colors.primary.copy(alpha = 0.55f), CraftShapes.InnerCard)
+                                .border(
+                                    1.dp,
+                                    if (serverState.isWaitingForNetwork) pinAmber.copy(alpha = 0.65f) else colors.primary.copy(alpha = 0.55f),
+                                    CraftShapes.InnerCard
+                                )
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
+                            if (serverState.isWaitingForNetwork || serverState.url.isBlank()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "Waiting for Wi-Fi / Hotspot...",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp,
+                                        color = pinAmber
+                                    )
+                                    Text(
+                                        text = "PC Link will resume automatically as soon as your network reconnects — no manual restart needed.",
+                                        fontSize = 11.sp,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                val primaryUrl = serverState.stableUrl.ifBlank { serverState.url }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = primaryUrl,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (serverState.stableUrl.isNotBlank() && serverState.url.isNotBlank()) {
+                                            Text(
+                                                text = "Direct IP: ${serverState.url}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable {
+                                                    copyWithInlineFeedback("url", serverState.url)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    IconChipButton(
+                                        icon = if (urlCopied) CraftIcons.Check else CraftIcons.Copy,
+                                        label = if (urlCopied) "COPIED" else "URL",
+                                        success = urlCopied
+                                    ) {
+                                        copyWithInlineFeedback("url", primaryUrl)
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "PIN: ${serverState.pin}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.5.sp,
+                                        color = colors.primary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        IconChipButton(
+                                            icon = if (allCopied) CraftIcons.Check else CraftIcons.Copy,
+                                            label = if (allCopied) "COPIED" else "ALL",
+                                            success = allCopied
+                                        ) {
+                                            copyWithInlineFeedback("all", "$primaryUrl\nIP: ${serverState.url}\nPIN: ${serverState.pin}")
+                                        }
+                                        IconChipButton(
+                                            icon = null,
+                                            label = "HIDE"
+                                        ) {
+                                            linkPanelExpanded = false
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            CraftIcons.Cast,
+                                            contentDescription = null,
+                                            tint = if (isMirroring) dangerRed else waGreen,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (isMirroring) "Streaming live to PC Link" else "Live Screen / App Share",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isMirroring) "STOP SHARE" else "SHARE SCREEN",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        color = if (isMirroring) Color.White else waGreen,
+                                        modifier = Modifier
+                                            .tactileClickable(pressedScale = 0.92f) { toggleScreenMirror() }
+                                            .background(
+                                                if (isMirroring) dangerRed else waGreen.copy(alpha = 0.13f),
+                                                CraftShapes.Pill
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isMirroring) dangerRed else waGreen.copy(alpha = 0.55f),
+                                                CraftShapes.Pill
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        CraftIcons.WhatsApp,
+                                        contentDescription = null,
+                                        tint = waGreen,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "WhatsApp Statuses (No Seen)",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Text(
-                                    text = serverState.url,
+                                    text = "VIEW",
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
+                                    fontSize = 9.sp,
+                                    color = waGreen,
+                                    modifier = Modifier
+                                        .tactileClickable(pressedScale = 0.92f) { showWaStatusesDialog = true }
+                                        .background(waGreen.copy(alpha = 0.13f), CraftShapes.Pill)
+                                        .border(1.dp, waGreen.copy(alpha = 0.55f), CraftShapes.Pill)
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            val cardBrowsers = remember(browserTrustRows) {
+                                val online = browserTrustRows.filter { it.isOnline }
+                                val pool = if (online.isNotEmpty()) online else browserTrustRows
+                                pool.distinctBy { it.name.lowercase(Locale.US) }.take(2)
+                            }
+                            if (cardBrowsers.isNotEmpty()) {
+                                HorizontalDivider(color = colors.outline.copy(alpha = 0.45f))
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    cardBrowsers.forEach { row ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    CraftIcons.Shield,
+                                                    contentDescription = null,
+                                                    tint = if (row.isTrusted) waGreen else colors.onSurfaceVariant,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = row.name,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = if (row.isTrusted) "TRUSTED · AUTO" else "UNTRUSTED · PIN",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 9.sp,
+                                                color = if (row.isTrusted) waGreen else colors.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .tactileClickable(pressedScale = 0.92f) {
+                                                        toggleBrowserTrust(row, !row.isTrusted)
+                                                    }
+                                                    .background(
+                                                        if (row.isTrusted) waGreen.copy(alpha = 0.13f) else colors.surface,
+                                                        CraftShapes.Pill
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        if (row.isTrusted) waGreen.copy(alpha = 0.55f) else colors.outline,
+                                                        CraftShapes.Pill
+                                                    )
+                                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    if (browserTrustRows.size > 3) {
+                                        Text(
+                                            text = "Manage all ${browserTrustRows.size} PCs...",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.primary,
+                                            modifier = Modifier.clickable { showTrustedPcsDialog = true }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Tappable Pinned Messages Bar
+                    AnimatedVisibility(
+                        visible = pinnedMessages.isNotEmpty(),
+                        enter = fadeIn(tween(160)) + expandVertically(),
+                        exit = fadeOut(tween(130)) + shrinkVertically()
+                    ) {
+                        val safeIdx = if (pinnedMessages.isEmpty()) 0 else pinnedCursor % pinnedMessages.size
+                        val activePinned = pinnedMessages.getOrNull(safeIdx)
+                        if (activePinned != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 10.dp, bottom = 7.dp)
+                                    .tactileClickable(pressedScale = 0.99f) {
+                                        val rowIdx = chatRows.indexOfFirst { it is ChatFeedRow.MsgRow && it.msg.id == activePinned.id }
+                                        if (rowIdx >= 0) {
+                                            scope.launch { listState.animateScrollToItem(rowIdx) }
+                                        }
+                                        if (pinnedMessages.size > 1) {
+                                            pinnedCursor = (safeIdx + 1) % pinnedMessages.size
+                                        }
+                                    }
+                                    .background(pinAmber.copy(alpha = 0.12f), CraftShapes.Chip)
+                                    .border(1.dp, pinAmber.copy(alpha = 0.45f), CraftShapes.Chip)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (pinnedMessages.size > 1) "PIN ${safeIdx + 1}/${pinnedMessages.size}" else "PINNED",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    color = pinAmber
+                                )
+                                Text(
+                                    text = (activePinned.fileName ?: activePinned.text).replace("\n", " "),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconChipButton(
-                                    icon = if (urlCopied) CraftIcons.Check else CraftIcons.Copy,
-                                    label = if (urlCopied) "COPIED" else "URL",
-                                    success = urlCopied
-                                ) {
-                                    copyWithInlineFeedback("url", serverState.url)
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
                                 Text(
-                                    text = "PIN: ${serverState.pin}",
+                                    text = "×",
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 15.5.sp,
-                                    color = colors.primary
+                                    fontSize = 13.sp,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clickable {
+                                            view.tickHaptic()
+                                            AppRegistry.chatRelay.togglePinMessage(activePinned.id)
+                                        }
+                                        .padding(horizontal = 4.dp)
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    IconChipButton(
-                                        icon = if (allCopied) CraftIcons.Check else CraftIcons.Copy,
-                                        label = if (allCopied) "COPIED" else "ALL",
-                                        success = allCopied
-                                    ) {
-                                        copyWithInlineFeedback("all", "${serverState.url}\nPIN: ${serverState.pin}")
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            view.confirmHaptic()
-                                            AppRegistry.stopPcLink(context)
-                                        },
-                                        shape = CraftShapes.Pill,
-                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 2.dp),
-                                        border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.6f))
-                                    ) {
-                                        Text(
-                                            "STOP",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            color = Color(0xFFDC2626)
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -925,7 +1554,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                         }
                     }
 
-                    // Queued Phone Files Strip (only visible when files are queued)
+                    // Queued Phone Files Strip
                     AnimatedVisibility(
                         visible = sharedFiles.isNotEmpty(),
                         enter = fadeIn(tween(160)) + expandVertically(),
@@ -959,7 +1588,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                             text = "×",
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFDC2626),
+                                            color = dangerRed,
                                             modifier = Modifier.clickable {
                                                 view.tickHaptic()
                                                 AppRegistry.removeSharedFile(file.id)
@@ -975,7 +1604,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                 }
             }
 
-            // Full-Bleed WhatsApp-Style Chat Canvas (maximized height even with keyboard open!)
+            // Full-Bleed Chat Canvas
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1015,7 +1644,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                             } else if (!serverState.isRunning) {
                                 "Tap START at the top-right to link your laptop browser, or type notes & paste code right here."
                             } else {
-                                "Chat with $activeChatTitle is ready.\nSend messages, code, photos, or drop files."
+                                "Chat with $activeChatTitle is ready.\nTap the status line above anytime to view the link & PIN."
                             },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.5.sp,
@@ -1062,6 +1691,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                         RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
                                     }
                                     val senderDisplay = if (palette.alignRight) "YOU" else msg.sender
+                                    val effectiveBorder = if (msg.isPinned) pinAmber.copy(alpha = 0.75f) else palette.border
 
                                     Box(
                                         modifier = Modifier
@@ -1072,9 +1702,9 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                         Surface(
                                             color = palette.bg,
                                             shape = bubbleShape,
-                                            border = BorderStroke(1.dp, palette.border),
+                                            border = BorderStroke(if (msg.isPinned) 1.3.dp else 1.dp, effectiveBorder),
                                             shadowElevation = 1.dp,
-                                            modifier = Modifier.fillMaxWidth(0.86f)
+                                            modifier = Modifier.fillMaxWidth(0.87f)
                                         ) {
                                             Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
                                                 Row(
@@ -1083,45 +1713,32 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        text = "$senderDisplay · ${msg.timestamp}${if (isCode) " · CODE" else ""}",
+                                                        text = "$senderDisplay · ${msg.timestamp}${if (isCode) " · CODE" else ""}${if (msg.isPinned) " · PINNED" else ""}",
                                                         fontFamily = FontFamily.Monospace,
                                                         fontSize = 9.5.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = palette.labelColor,
+                                                        color = if (msg.isPinned) pinAmber else palette.labelColor,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f)
                                                     )
-                                                    Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                        modifier = Modifier.padding(start = 6.dp)
-                                                    ) {
-                                                        if (msg.fileId == null) {
-                                                            IconChipButton(
-                                                                icon = if (isCopied) CraftIcons.Check else CraftIcons.Copy,
-                                                                label = if (isCopied) "COPIED" else "COPY",
-                                                                success = isCopied
-                                                            ) {
-                                                                copyWithInlineFeedback("msg_${msg.id}", msg.text)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(start = 6.dp)
+                                                            .tactileClickable(pressedScale = 0.88f) {
+                                                                AppRegistry.chatRelay.deleteMessage(msg.id)
                                                             }
-                                                        }
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .tactileClickable(pressedScale = 0.88f) {
-                                                                    AppRegistry.chatRelay.deleteMessage(msg.id)
-                                                                }
-                                                                .background(Color(0xFFDC2626).copy(alpha = 0.11f), CraftShapes.Pill)
-                                                                .border(1.dp, Color(0xFFDC2626).copy(alpha = 0.45f), CraftShapes.Pill)
-                                                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = "×",
-                                                                fontFamily = FontFamily.Monospace,
-                                                                fontWeight = FontWeight.Bold,
-                                                                fontSize = 11.sp,
-                                                                color = Color(0xFFDC2626)
-                                                            )
-                                                        }
+                                                            .background(dangerRed.copy(alpha = 0.11f), CraftShapes.Pill)
+                                                            .border(1.dp, dangerRed.copy(alpha = 0.45f), CraftShapes.Pill)
+                                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "×",
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 11.sp,
+                                                            color = dangerRed
+                                                        )
                                                     }
                                                 }
 
@@ -1224,6 +1841,76 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                                         )
                                                     }
                                                 }
+
+                                                Spacer(Modifier.height(7.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                        Text(
+                                                            text = if (msg.isPinned) "UNPIN" else "PIN",
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 9.sp,
+                                                            color = if (msg.isPinned) pinAmber else colors.onSurfaceVariant,
+                                                            modifier = Modifier
+                                                                .tactileClickable(pressedScale = 0.90f) {
+                                                                    AppRegistry.chatRelay.togglePinMessage(msg.id)
+                                                                }
+                                                                .background(
+                                                                    if (msg.isPinned) pinAmber.copy(alpha = 0.14f) else colors.surface.copy(alpha = 0.85f),
+                                                                    CraftShapes.Pill
+                                                                )
+                                                                .border(
+                                                                    1.dp,
+                                                                    if (msg.isPinned) pinAmber.copy(alpha = 0.55f) else colors.outline,
+                                                                    CraftShapes.Pill
+                                                                )
+                                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        )
+
+                                                        if (attached != null || msg.fileId == null) {
+                                                            Text(
+                                                                text = "WA",
+                                                                fontFamily = FontFamily.Monospace,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 9.sp,
+                                                                color = waGreen,
+                                                                modifier = Modifier
+                                                                    .tactileClickable(pressedScale = 0.90f) {
+                                                                        view.confirmHaptic()
+                                                                        if (attached != null) {
+                                                                            scope.launch {
+                                                                                WhatsAppShareHelper.forwardFileToWhatsApp(
+                                                                                    context,
+                                                                                    attached.uri,
+                                                                                    attached.mimeType,
+                                                                                    attached.name
+                                                                                )
+                                                                            }
+                                                                        } else {
+                                                                            WhatsAppShareHelper.forwardTextToWhatsApp(context, msg.text)
+                                                                        }
+                                                                    }
+                                                                    .background(waGreen.copy(alpha = 0.12f), CraftShapes.Pill)
+                                                                    .border(1.dp, waGreen.copy(alpha = 0.48f), CraftShapes.Pill)
+                                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+
+                                                        if (msg.fileId == null) {
+                                                            IconChipButton(
+                                                                icon = if (isCopied) CraftIcons.Check else CraftIcons.Copy,
+                                                                label = if (isCopied) "COPIED" else "COPY",
+                                                                success = isCopied
+                                                            ) {
+                                                                copyWithInlineFeedback("msg_${msg.id}", msg.text)
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1234,7 +1921,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                 }
             }
 
-            // Sleek Single-Row WhatsApp-Style Composer Bar (with expandable + Attach Tray)
+            // Sleek Single-Row Composer Bar
             Surface(
                 color = colors.surface,
                 shadowElevation = 4.dp,
@@ -1256,7 +1943,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(modifier = Modifier.size(9.dp).background(Color(0xFFDC2626), CircleShape))
+                            Box(modifier = Modifier.size(9.dp).background(dangerRed, CircleShape))
                             Text(
                                 text = String.format(Locale.US, "REC %02d:%02d", (recordTicks / 10) / 60, (recordTicks / 10) % 60),
                                 fontFamily = FontFamily.Monospace,
@@ -1283,7 +1970,7 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp,
-                                color = Color(0xFFDC2626),
+                                color = dangerRed,
                                 modifier = Modifier.clickable {
                                     audioHelper.cancelRecording()
                                     isRecording = false
@@ -1307,7 +1994,6 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                             }
                         }
                     } else {
-                        // Expandable Quick-Attach Tray (only appears when user taps +)
                         AnimatedVisibility(
                             visible = showAttachTray,
                             enter = fadeIn(tween(150)) + expandVertically(),
@@ -1339,14 +2025,12 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                             }
                         }
 
-                        // Compact Single-Line Input Row
                         val hasDraftText = draftState.text.isNotBlank()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            // + Attach Tray Toggle Button
                             val plusBg by animateColorAsState(
                                 targetValue = if (showAttachTray) colors.primary else colors.background,
                                 animationSpec = tween(160),
@@ -1368,7 +2052,6 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                 Icon(CraftIcons.Plus, contentDescription = "Attach", tint = plusFg, modifier = Modifier.size(19.dp))
                             }
 
-                            // Pill Text Input (supports clipboard image paste)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1401,7 +2084,6 @@ fun PcLinkScreen(onOpenDrawer: () -> Unit = {}) {
                                 )
                             }
 
-                            // Smart Action Circle: Send when typing, Mic when empty (WhatsApp style)
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
@@ -1609,19 +2291,19 @@ private fun IconChipButton(
             .tactileClickable(pressedScale = 0.92f, onClick = onClick)
             .background(activeBg, CraftShapes.Pill)
             .border(1.dp, activeBorder, CraftShapes.Pill)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = label, tint = activeFg, modifier = Modifier.size(12.dp))
+            Icon(icon, contentDescription = label, tint = activeFg, modifier = Modifier.size(11.dp))
         }
         if (label.isNotEmpty()) {
             Text(
                 text = label,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 9.5.sp,
+                fontSize = 9.sp,
                 color = activeFg,
                 maxLines = 1
             )

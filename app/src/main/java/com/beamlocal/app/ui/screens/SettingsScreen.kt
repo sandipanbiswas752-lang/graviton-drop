@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
@@ -105,13 +106,31 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
     val lifecycleOwner = context as? LifecycleOwner
     val scope = rememberCoroutineScope()
 
+    val appVersionName = remember {
+        runCatching {
+            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            pi.versionName ?: "1.4.0"
+        }.getOrDefault("1.4.0")
+    }
+
     val deviceId by AppRegistry.trustStore.deviceId.collectAsState()
     val savedAlias by AppRegistry.trustStore.deviceAlias.collectAsState()
     val darkGraphite by AppRegistry.trustStore.useDarkGraphite.collectAsState()
     val startOnPcLink by AppRegistry.trustStore.startOnPcLink.collectAsState()
+    val autoStartPcLink by AppRegistry.trustStore.autoStartPcLink.collectAsState()
     val autoHideUrl by AppRegistry.trustStore.autoHideUrlOnConnect.collectAsState()
+    val shareWhatsAppToPc by AppRegistry.trustStore.shareWhatsAppToPc.collectAsState()
     val chatWallpaper by AppRegistry.trustStore.chatWallpaper.collectAsState()
     val trustedPeers by AppRegistry.trustStore.trustedPeers.collectAsState()
+    val trustedBrowsers by AppRegistry.trustStore.trustedBrowsers.collectAsState()
     val retention by AppRegistry.chatRelay.retention.collectAsState()
     val chats by AppRegistry.chatRelay.chats.collectAsState()
 
@@ -236,12 +255,13 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
         view.confirmHaptic()
         sharingApk = true
         scope.launch {
+            val exportFileName = "GravitonDrop-v$appVersionName.apk"
             val apkUri = withContext(Dispatchers.IO) {
                 runCatching {
                     val srcPath = context.applicationInfo.sourceDir
                     val srcFile = File(srcPath)
                     val exportDir = File(context.cacheDir, "shared_export").apply { mkdirs() }
-                    val outFile = File(exportDir, "GravitonDrop-v1.1.apk")
+                    val outFile = File(exportDir, exportFileName)
                     FileInputStream(srcFile).use { ins ->
                         FileOutputStream(outFile).use { out -> ins.copyTo(out) }
                     }
@@ -256,7 +276,7 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/vnd.android.package-archive"
                 putExtra(Intent.EXTRA_STREAM, apkUri)
-                clipData = ClipData.newRawUri("GravitonDrop-v1.1.apk", apkUri)
+                clipData = ClipData.newRawUri(exportFileName, apkUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             runCatching {
@@ -297,7 +317,7 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                     GravitonTitle("Settings")
                 }
                 Text(
-                    text = "v1.1.0",
+                    text = "v$appVersionName",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
@@ -389,8 +409,8 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 }
             }
 
-            // 3. Appearance & Chat Customization
-            SettingsCard(icon = CraftIcons.Sun, title = "Appearance & Chat") {
+            // 3. Appearance & PC Link Behavior
+            SettingsCard(icon = CraftIcons.Sun, title = "Appearance & PC Link") {
                 SettingsToggleRow(
                     title = "Dark Theme (Matte Graphite)",
                     subtitle = if (darkGraphite) "Matte Graphite + Amber active" else "Warm Paper Daylight active",
@@ -402,12 +422,40 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 )
                 HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
                 SettingsToggleRow(
+                    title = "Auto-Start PC Link on App Open",
+                    subtitle = if (autoStartPcLink) {
+                        "Starts automatically on Wi-Fi / Hotspot and auto-recovers after drops"
+                    } else {
+                        "Manual only — tap START inside PC Link"
+                    },
+                    checked = autoStartPcLink,
+                    onCheckedChange = {
+                        view.confirmHaptic()
+                        AppRegistry.trustStore.setAutoStartPcLink(it)
+                    }
+                )
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
+                SettingsToggleRow(
                     title = "Auto-Hide URL & PIN When Connected",
                     subtitle = "Keeps chat spacious while typing; tap PIN anytime to show",
                     checked = autoHideUrl,
                     onCheckedChange = {
                         view.tickHaptic()
                         AppRegistry.trustStore.setAutoHideUrlOnConnect(it)
+                    }
+                )
+                HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
+                SettingsToggleRow(
+                    title = "WhatsApp Media Bridge (PC Link)",
+                    subtitle = if (shareWhatsAppToPc) {
+                        "ON — Laptop browser can pull recent WhatsApp Docs, Photos, Videos & Voice Notes offline"
+                    } else {
+                        "OFF (Private) — Turn ON to browse & download WhatsApp media on PC without WhatsApp Web"
+                    },
+                    checked = shareWhatsAppToPc,
+                    onCheckedChange = {
+                        view.confirmHaptic()
+                        AppRegistry.trustStore.setShareWhatsAppToPc(it)
                     }
                 )
                 HorizontalDivider(color = colors.outline.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
@@ -506,7 +554,7 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 badgeText = retention.label.uppercase()
             ) {
                 Text(
-                    text = "Automatically clean up older PC Link messages after your chosen window.",
+                    text = "Automatically clean up older PC Link messages after your chosen window (pinned messages stay safe).",
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant
                 )
@@ -744,7 +792,7 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "Required for browsing PDFs, Docs & past backup snapshots",
+                            "Required for browsing PDFs, Docs, WhatsApp Media Bridge & past backups",
                             fontSize = 11.5.sp,
                             color = colors.onSurfaceVariant
                         )
@@ -769,7 +817,7 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Temporary Media Cache", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Text(
-                            "Clears temporary camera snaps, voice clips & clipboard images",
+                            "Clears temporary camera snaps, thumbnails, voice clips & shared cache",
                             fontSize = 11.5.sp,
                             color = colors.onSurfaceVariant
                         )
@@ -789,7 +837,61 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 }
             }
 
-            // 7. Trusted Phones
+            // 7. Trusted PCs (Zero-PIN Auto-Reconnect)
+            SettingsCard(
+                icon = CraftIcons.Laptop,
+                title = "Trusted PCs (Zero-PIN)",
+                badgeText = "${trustedBrowsers.size} TRUSTED",
+                badgePositive = trustedBrowsers.isNotEmpty()
+            ) {
+                if (trustedBrowsers.isEmpty()) {
+                    Text(
+                        text = "No trusted PC browsers yet. All browsers require the 4-digit PIN until you toggle Trusted ON in PC Link.",
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        trustedBrowsers.forEach { browser ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.background, CraftShapes.InnerCard)
+                                    .border(1.dp, colors.outline, CraftShapes.InnerCard)
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(browser.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Browser ID: ${browser.clientId}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = colors.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = "REVOKE",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
+                                    color = Color(0xFFDC2626),
+                                    modifier = Modifier
+                                        .tactileClickable {
+                                            view.confirmHaptic()
+                                            AppRegistry.setBrowserTrusted(
+                                                clientId = browser.clientId,
+                                                clientName = browser.name,
+                                                trusted = false,
+                                                revokeActiveSession = true
+                                            )
+                                            Toast.makeText(context, "Revoked ${browser.name} (PIN required)", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Trusted Phones
             SettingsCard(
                 icon = CraftIcons.Shield,
                 title = "Trusted Phones",
@@ -839,14 +941,14 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 }
             }
 
-            // 8. Support & Feedback
+            // 9. Support & Feedback
             SettingsCard(icon = CraftIcons.Mail, title = "Support & Feedback") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .tactileClickable(pressedScale = 0.985f) {
                             val emailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL"))
-                                .putExtra(Intent.EXTRA_SUBJECT, "Graviton Drop v1.1.0 Support")
+                                .putExtra(Intent.EXTRA_SUBJECT, "Graviton Drop v$appVersionName Support")
                             runCatching { context.startActivity(emailIntent) }
                         }
                         .background(colors.background, CraftShapes.InnerCard)
@@ -913,9 +1015,9 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 Button(
                     onClick = {
                         view.confirmHaptic()
-                        val body = "${feedbackText.trim()}\n\n---\nApp: Graviton Drop v1.1.0\nDevice: $savedAlias (Android ${Build.VERSION.RELEASE})"
+                        val body = "${feedbackText.trim()}\n\n---\nApp: Graviton Drop v$appVersionName\nDevice: $savedAlias (Android ${Build.VERSION.RELEASE})"
                         val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL")).apply {
-                            putExtra(Intent.EXTRA_SUBJECT, "[$feedbackType] Graviton Drop v1.1.0")
+                            putExtra(Intent.EXTRA_SUBJECT, "[$feedbackType] Graviton Drop v$appVersionName")
                             putExtra(Intent.EXTRA_TEXT, body)
                         }
                         runCatching { context.startActivity(intent) }.onFailure {

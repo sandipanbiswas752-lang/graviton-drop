@@ -22,13 +22,48 @@ object ChunkedSender {
     @Volatile
     var cancelled: Boolean = false
 
+    private fun openHttpConnection(url: URL): HttpURLConnection {
+        val directNet = AppRegistry.activeDirectNetwork
+        val conn = if (directNet != null) {
+            runCatching { directNet.openConnection(url) }.getOrElse { url.openConnection() }
+        } else {
+            url.openConnection()
+        }
+        return conn as HttpURLConnection
+    }
+
+    fun fetchPeerInfo(peerIp: String, peerPort: Int): Result<Pair<String, String>> {
+        return runCatching {
+            val url = URL("http://$peerIp:$peerPort/api/peer/info")
+            val conn = openHttpConnection(url).apply {
+                requestMethod = "GET"
+                connectTimeout = 3500
+                readTimeout = 4000
+                useCaches = false
+                setRequestProperty("Connection", "close")
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) throw IllegalStateException("Peer info HTTP $code")
+                val respText = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(respText)
+                val id = json.optString("deviceId", "peer_$peerIp")
+                val alias = json.optString("alias", peerIp)
+                id to alias
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
     fun requestOneTapConnect(
         peerIp: String,
-        peerPort: Int
+        peerPort: Int,
+        existingToken: String? = null
     ): Result<Triple<String, String, String>> {
         return runCatching {
             val url = URL("http://$peerIp:$peerPort/api/peer/connect")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            val conn = openHttpConnection(url).apply {
                 requestMethod = "POST"
                 connectTimeout = 5000
                 readTimeout = 40_000
@@ -36,6 +71,10 @@ object ChunkedSender {
                 doOutput = true
                 setRequestProperty("Connection", "close")
                 setRequestProperty("Content-Type", "application/json")
+                if (!existingToken.isNullOrBlank()) {
+                    setRequestProperty("X-Peer-Id", AppRegistry.trustStore.deviceId.value)
+                    setRequestProperty("X-Peer-Token", existingToken)
+                }
             }
             val body = JSONObject()
                 .put("senderId", AppRegistry.trustStore.deviceId.value)
@@ -44,28 +83,32 @@ object ChunkedSender {
                 .put("senderPort", AppRegistry.SERVER_PORT)
                 .toString()
 
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            try {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
 
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respText = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            conn.disconnect()
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val respText = stream?.bufferedReader()?.use { it.readText() } ?: ""
 
-            when {
-                code == 403 -> throw IllegalStateException("Connection declined on the other phone")
-                code !in 200..299 -> throw IllegalStateException("Could not connect (HTTP $code)")
+                when {
+                    code == 403 -> throw IllegalStateException("Connection declined on the other phone")
+                    code == 429 -> throw IllegalStateException("Please wait a few seconds before trying again")
+                    code !in 200..299 -> throw IllegalStateException("Could not connect (HTTP $code)")
+                }
+
+                val json = JSONObject(respText)
+                val peerId = json.optString("deviceId", "peer_$peerIp")
+                val peerAlias = json.optString("alias", peerIp)
+                val token = json.optString("token", "")
+                if (token.isEmpty()) throw IllegalStateException("Empty session token returned")
+                Triple(peerId, peerAlias, token)
+            } finally {
+                conn.disconnect()
             }
-
-            val json = JSONObject(respText)
-            val peerId = json.optString("deviceId", "peer_$peerIp")
-            val peerAlias = json.optString("alias", peerIp)
-            val token = json.optString("token", "")
-            if (token.isEmpty()) throw IllegalStateException("Empty session token returned")
-            Triple(peerId, peerAlias, token)
         }.recoverCatching { err ->
             when (err) {
                 is ConnectException, is NoRouteToHostException ->
-                    throw IllegalStateException("Open Phone Share on the other phone (same Wi-Fi or Hotspot)")
+                    throw IllegalStateException("Open Phone Share on the other phone (same Wi-Fi or Offline Direct)")
                 is SocketTimeoutException ->
                     throw IllegalStateException("No response — ask the other phone to tap ACCEPT")
                 else -> throw err
@@ -81,7 +124,7 @@ object ChunkedSender {
     ): Result<Triple<String, String, String>> {
         return runCatching {
             val url = URL("http://$peerIp:$peerPort/api/peer/pair")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            val conn = openHttpConnection(url).apply {
                 requestMethod = "POST"
                 connectTimeout = 5000
                 readTimeout = 10_000
@@ -97,25 +140,28 @@ object ChunkedSender {
                 .put("wantTrust", wantTrust)
                 .toString()
 
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            try {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
 
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respText = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            conn.disconnect()
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val respText = stream?.bufferedReader()?.use { it.readText() } ?: ""
 
-            if (code !in 200..299) {
-                throw IllegalStateException("PIN rejected — verify the 4-digit PIN on the other phone")
+                if (code !in 200..299) {
+                    throw IllegalStateException("PIN rejected — verify the 4-digit PIN on the other phone")
+                }
+                val json = JSONObject(respText)
+                val peerId = json.optString("deviceId", "peer_$peerIp")
+                val peerAlias = json.optString("alias", peerIp)
+                val token = json.optString("token", "")
+                Triple(peerId, peerAlias, token)
+            } finally {
+                conn.disconnect()
             }
-            val json = JSONObject(respText)
-            val peerId = json.optString("deviceId", "peer_$peerIp")
-            val peerAlias = json.optString("alias", peerIp)
-            val token = json.optString("token", "")
-            Triple(peerId, peerAlias, token)
         }.recoverCatching { err ->
             when (err) {
                 is ConnectException, is SocketTimeoutException, is NoRouteToHostException ->
-                    throw IllegalStateException("Open Phone Share on the other phone (same Wi-Fi or Hotspot)")
+                    throw IllegalStateException("Open Phone Share on the other phone (same Wi-Fi or Offline Direct)")
                 else -> throw err
             }
         }
@@ -176,7 +222,6 @@ object ChunkedSender {
                         )
 
                         if (code in 200..299) {
-                            // Record delivered file in Sent History + that phone's dedicated chat thread
                             AppRegistry.recordSentFile(file, resolvedPeer)
                             onProgress(
                                 TransferProgress(
@@ -257,7 +302,7 @@ object ChunkedSender {
     ): Int {
         val encodedName = URLEncoder.encode(file.name, "UTF-8")
         val url = URL("http://${peer.ip}:${peer.port}/api/peer/receive?name=$encodedName")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
+        val conn = openHttpConnection(url).apply {
             requestMethod = "POST"
             connectTimeout = 6000
             readTimeout = 60_000

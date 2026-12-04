@@ -23,8 +23,8 @@ android {
         applicationId = "com.beamlocal.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 9
+        versionName = "1.5.1"
 
         // Strip unused library translations to shave ~1 MB off final APK
         resourceConfigurations += listOf("en")

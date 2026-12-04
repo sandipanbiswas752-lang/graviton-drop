@@ -1,6 +1,7 @@
 package com.beamlocal.app.ui.screens
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -81,6 +82,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.beamlocal.app.core.AppRegistry
 import com.beamlocal.app.core.PeerDevice
+import com.beamlocal.app.core.PermissionHelper
 import com.beamlocal.app.features.transfer.ChunkedSender
 import com.beamlocal.app.ui.components.CraftIcons
 import com.beamlocal.app.ui.components.DotMatrixRadar
@@ -96,6 +98,7 @@ import com.beamlocal.app.ui.theme.tickHaptic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 private data class TransferPreviewTarget(
     val name: String,
@@ -117,8 +120,12 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     val serverState by AppRegistry.serverState.collectAsState()
-    val peers by AppRegistry.udpBeacon.peers.collectAsState()
+    val udpPeers by AppRegistry.udpBeacon.peers.collectAsState()
+    val blePeers by AppRegistry.bleDiscovery.blePeers.collectAsState()
     val isScanning by AppRegistry.udpBeacon.isScanning.collectAsState()
+    val isBleScanning by AppRegistry.bleDiscovery.isScanning.collectAsState()
+    val directState by AppRegistry.directLinkManager.hostState.collectAsState()
+
     val alias by AppRegistry.trustStore.deviceAlias.collectAsState()
     val pendingFiles by AppRegistry.pendingSendFiles.collectAsState()
     val receivedFiles by AppRegistry.receivedFiles.collectAsState()
@@ -127,6 +134,19 @@ fun HomeScreen(
     var connectingPeerId by remember { mutableStateOf<String?>(null) }
     var hasLan by remember { mutableStateOf(AppRegistry.hasLocalLanIp()) }
     var previewTarget by remember { mutableStateOf<TransferPreviewTarget?>(null) }
+    var pendingDirectAction by remember { mutableStateOf<String?>(null) }
+
+    // Deduplicated unified peer list: Wi-Fi / connected peers + BLE Offline Direct hosts
+    val peers = remember(udpPeers, blePeers) {
+        val knownSsids = udpPeers.mapNotNull { it.directSsid.takeIf { s -> s.isNotBlank() } }.toSet()
+        val knownAliases = udpPeers.map { it.alias.trim().lowercase(Locale.US) }
+        val extraBle = blePeers.filter { bp ->
+            val bAlias = bp.alias.trim().lowercase(Locale.US)
+            bp.directSsid !in knownSsids &&
+                knownAliases.none { it == bAlias || (bAlias.length >= 4 && it.startsWith(bAlias)) }
+        }
+        udpPeers + extraBle
+    }
 
     // 0 = RECEIVED, 1 = SENT
     var historyTab by remember { mutableIntStateOf(0) }
@@ -145,10 +165,84 @@ fun HomeScreen(
     var showManualDialog by remember { mutableStateOf(false) }
     var manualIp by remember { mutableStateOf("") }
 
+    fun launchBluetoothEnable() {
+        runCatching {
+            context.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        }.onFailure {
+            runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        }
+    }
+
+    fun startOfflineHostNow() {
+        if (PermissionHelper.isLocationRequiredForDirect() && !PermissionHelper.isLocationEnabled(context)) {
+            Toast.makeText(context, "Turn ON Location (GPS) to start Offline Direct", Toast.LENGTH_LONG).show()
+            runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            return
+        }
+        AppRegistry.directLinkManager.startOfflineHost(context) { err ->
+            Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun startBleScanNow() {
+        if (!PermissionHelper.isBluetoothEnabled(context)) {
+            Toast.makeText(context, "Turn ON Bluetooth to discover Offline Direct phones", Toast.LENGTH_SHORT).show()
+            launchBluetoothEnable()
+            return
+        }
+        val started = AppRegistry.bleDiscovery.startScanning(context)
+        if (started) {
+            Toast.makeText(context, "Scanning for nearby Offline Direct phones...", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val directPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val action = pendingDirectAction
+        pendingDirectAction = null
+        when (action) {
+            "HOST" -> {
+                if (PermissionHelper.hasDirectHostPermissions(context)) {
+                    startOfflineHostNow()
+                } else {
+                    Toast.makeText(context, "Nearby Wi-Fi / Location permission is required for Offline Direct", Toast.LENGTH_LONG).show()
+                }
+            }
+            "SCAN" -> {
+                if (PermissionHelper.hasBleScanPermissions(context)) {
+                    startBleScanNow()
+                } else {
+                    Toast.makeText(context, "Bluetooth scan permission is required to spot Offline Direct phones", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
         hasLan = AppRegistry.ensurePhoneShareReady(context)
+    }
+
+    fun requestOfflineHost() {
+        view.confirmHaptic()
+        if (!PermissionHelper.hasAllDirectPairingPermissions(context)) {
+            pendingDirectAction = "HOST"
+            directPermLauncher.launch(PermissionHelper.requiredDirectPairingPermissions())
+            return
+        }
+        startOfflineHostNow()
+    }
+
+    fun requestOfflineScan() {
+        view.tickHaptic()
+        if (!PermissionHelper.hasBleScanPermissions(context)) {
+            pendingDirectAction = "SCAN"
+            directPermLauncher.launch(PermissionHelper.requiredDirectPairingPermissions())
+            return
+        }
+        startBleScanNow()
     }
 
     fun activatePhoneShareAuto() {
@@ -173,23 +267,41 @@ fun HomeScreen(
             }
         }
         lifecycleOwner?.lifecycle?.addObserver(observer)
-        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner?.lifecycle?.removeObserver(observer)
+            // Stop BLE scanning when leaving Phone Share to conserve battery (keep active direct hotspot/link alive for file picking)
+            AppRegistry.bleDiscovery.stopScanning()
+        }
     }
 
     fun openWifiSettings() {
         runCatching { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
     }
 
-    fun openHotspotSettings() {
-        val direct = Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings")
-        val ok = runCatching { context.startActivity(direct) }.isSuccess
-        if (!ok) {
-            runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
-        }
-    }
-
     fun handlePeerTap(peer: PeerDevice) {
         if (connectingPeerId != null) return
+
+        // Xender-style 1-tap Offline Direct join for BLE-discovered hotspots (no common Wi-Fi needed!)
+        if (peer.isDirectHotspot && peer.ip.isBlank()) {
+            view.confirmHaptic()
+            connectingPeerId = peer.deviceId
+            Toast.makeText(context, "Tap Connect in Android popup for ${peer.alias}...", Toast.LENGTH_LONG).show()
+            AppRegistry.directLinkManager.joinDirectHotspot(
+                context = context,
+                peer = peer,
+                onConnected = { resolvedPeer ->
+                    connectingPeerId = null
+                    hasLan = true
+                    handlePeerTap(resolvedPeer)
+                },
+                onError = { err ->
+                    connectingPeerId = null
+                    Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                }
+            )
+            return
+        }
+
         if (!peer.isReady) {
             view.tickHaptic()
             AppRegistry.udpBeacon.triggerBurst()
@@ -217,7 +329,8 @@ fun HomeScreen(
         connectingPeerId = peer.deviceId
         Toast.makeText(context, "Tap ACCEPT on ${peer.alias}...", Toast.LENGTH_SHORT).show()
         scope.launch(Dispatchers.IO) {
-            val res = ChunkedSender.requestOneTapConnect(peer.ip, peer.port)
+            val existingToken = AppRegistry.trustStore.findTrusted(peer.deviceId)?.token
+            val res = ChunkedSender.requestOneTapConnect(peer.ip, peer.port, existingToken)
             withContext(Dispatchers.Main) {
                 connectingPeerId = null
                 res.onSuccess { (id, peerAlias, token) ->
@@ -251,6 +364,7 @@ fun HomeScreen(
     }
 
     val colors = MaterialTheme.colorScheme
+    val directBlue = Color(0xFF2563EB)
 
     previewTarget?.let { target ->
         QuickFilePreviewDialog(
@@ -346,7 +460,7 @@ fun HomeScreen(
                                 }.onFailure { err ->
                                     Toast.makeText(
                                         context,
-                                        err.message ?: "Could not reach $cleanIp. Verify same Wi-Fi or Hotspot.",
+                                        err.message ?: "Could not reach $cleanIp. Verify same Wi-Fi or Offline Direct.",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -393,7 +507,7 @@ fun HomeScreen(
                         Icon(CraftIcons.Menu, contentDescription = "Menu", tint = colors.onSurface, modifier = Modifier.size(18.dp))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        LiveStatusDot(isLive = serverState.isRunning, size = 8.dp)
+                        LiveStatusDot(isLive = serverState.isRunning || directState.isHosting, size = 8.dp)
                         Spacer(Modifier.size(4.dp))
                         GravitonTitle("Phone Share")
                     }
@@ -404,6 +518,9 @@ fun HomeScreen(
                         .tactileClickable(pressedScale = 0.90f) {
                             hasLan = AppRegistry.ensurePhoneShareReady(context)
                             AppRegistry.udpBeacon.triggerBurst()
+                            if (PermissionHelper.hasBleScanPermissions(context) && PermissionHelper.isBluetoothEnabled(context)) {
+                                AppRegistry.bleDiscovery.startScanning(context)
+                            }
                             Toast.makeText(context, "Refreshing nearby phones...", Toast.LENGTH_SHORT).show()
                         }
                         .background(colors.surface, CraftShapes.Button)
@@ -414,70 +531,207 @@ fun HomeScreen(
                 }
             }
 
-            // Interactive Animated Radar with Tappable Phone Avatars
+            // Unified Animated Radar (Wi-Fi + Offline Direct BLE phones)
             DotMatrixRadar(
                 isScanning = isScanning || serverState.isRunning,
                 peerCount = peers.size,
                 alias = alias,
                 peers = peers,
                 connectingPeerId = connectingPeerId,
+                isHostingDirect = directState.isHosting,
+                isBleScanning = isBleScanning,
                 onPeerClick = ::handlePeerTap
             )
 
-            // Network Helper Banner when neither Wi-Fi nor Hotspot is active
-            AnimatedVisibility(
-                visible = !serverState.isRunning || !hasLan,
-                enter = fadeIn(tween(180)) + expandVertically(),
-                exit = fadeOut(tween(140)) + shrinkVertically()
+            // Xender-Style Auto-Connect (No Common Wi-Fi Needed) Control Card
+            Surface(
+                color = colors.surface,
+                shape = CraftShapes.Card,
+                border = BorderStroke(
+                    1.2.dp,
+                    when {
+                        directState.isHosting || directState.connectedDirectIp.isNotEmpty() -> directBlue.copy(alpha = 0.7f)
+                        !hasLan -> colors.primary.copy(alpha = 0.6f)
+                        else -> colors.outline
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             ) {
-                Surface(
-                    color = colors.surface,
-                    shape = CraftShapes.Card,
-                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "CONNECT BOTH PHONES TO SAME WI-FI OR HOTSPOT",
+                            text = when {
+                                directState.isHosting -> "OFFLINE DIRECT HOST ACTIVE"
+                                directState.connectedDirectIp.isNotEmpty() -> "OFFLINE DIRECT LINKED"
+                                else -> "NO COMMON WI-FI? AUTO-PAIR DIRECT"
+                            },
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.5.sp,
-                            color = colors.primary
+                            color = if (directState.isHosting || directState.connectedDirectIp.isNotEmpty()) directBlue else colors.primary
                         )
-                        Text(
-                            text = "Turn on Mobile Hotspot on one phone and join it on the other (mobile data can stay OFF — 0 KB data used).",
-                            fontSize = 12.sp,
-                            color = colors.onSurfaceVariant,
-                            lineHeight = 17.sp
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        if (isBleScanning && !directState.isHosting) {
+                            Text(
+                                text = "BLE LIVE",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                color = directBlue,
+                                modifier = Modifier
+                                    .background(directBlue.copy(alpha = 0.12f), CraftShapes.Pill)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    when {
+                        directState.isHosting -> {
+                            Text(
+                                text = directState.statusText.ifBlank { "Other phone opens Phone Share -> taps your phone on radar -> taps Connect." },
+                                fontSize = 12.sp,
+                                color = colors.onSurfaceVariant,
+                                lineHeight = 17.sp
+                            )
+                            if (directState.ssid.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(colors.background, CraftShapes.InnerCard)
+                                        .border(1.dp, colors.outline, CraftShapes.InnerCard)
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "HOTSPOT: ${directState.ssid}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.5.sp,
+                                            color = colors.onSurface
+                                        )
+                                        Text(
+                                            text = "PASS: ${directState.passphrase}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            color = colors.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!directState.bleAdvertising) {
+                                        Text(
+                                            text = "ENABLE BT",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            color = directBlue,
+                                            modifier = Modifier
+                                                .tactileClickable { launchBluetoothEnable() }
+                                                .background(directBlue.copy(alpha = 0.12f), CraftShapes.Pill)
+                                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
                             OutlinedButton(
                                 onClick = {
-                                    view.tickHaptic()
-                                    openWifiSettings()
+                                    view.confirmHaptic()
+                                    AppRegistry.directLinkManager.stopHostOnly()
                                 },
                                 shape = CraftShapes.Button,
-                                border = BorderStroke(1.dp, colors.outline),
-                                modifier = Modifier.weight(1f)
+                                border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("OPEN WI-FI", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                                Text(
+                                    "STOP OFFLINE DIRECT",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
+                                    color = Color(0xFFDC2626)
+                                )
                             }
-                            Button(
-                                onClick = {
-                                    view.tickHaptic()
-                                    openHotspotSettings()
-                                },
-                                shape = CraftShapes.Button,
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
-                                modifier = Modifier.weight(1f)
+                        }
+
+                        directState.connectedDirectIp.isNotEmpty() -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("HOTSPOT", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                                Text(
+                                    text = directState.statusText.ifBlank { "Connected directly (${directState.connectedDirectIp})" },
+                                    fontSize = 12.sp,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "DISCONNECT",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = Color(0xFFDC2626),
+                                    modifier = Modifier
+                                        .padding(start = 8.dp)
+                                        .tactileClickable {
+                                            view.confirmHaptic()
+                                            AppRegistry.directLinkManager.disconnectDirectClient(context)
+                                        }
+                                        .background(Color(0xFFDC2626).copy(alpha = 0.10f), CraftShapes.Pill)
+                                        .border(1.dp, Color(0xFFDC2626).copy(alpha = 0.45f), CraftShapes.Pill)
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        else -> {
+                            Text(
+                                text = "Tap RECEIVE OFFLINE on Phone 1 — Phone 2 spots it automatically on the radar and joins in 1 tap (0 KB data).",
+                                fontSize = 12.sp,
+                                color = colors.onSurfaceVariant,
+                                lineHeight = 17.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { requestOfflineHost() },
+                                    shape = CraftShapes.Button,
+                                    colors = ButtonDefaults.buttonColors(containerColor = directBlue),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(1.15f)
+                                ) {
+                                    Text(
+                                        "RECEIVE OFFLINE",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (!isBleScanning) requestOfflineScan() else openWifiSettings()
+                                    },
+                                    shape = CraftShapes.Button,
+                                    border = BorderStroke(1.dp, colors.outline),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(0.85f)
+                                ) {
+                                    Text(
+                                        text = if (!isBleScanning) "SCAN OFFLINE" else "WI-FI",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
                             }
                         }
                     }
@@ -523,6 +777,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .tactileClickable(pressedScale = 0.92f) {
                                     view.confirmHaptic()
+                                    AppRegistry.directLinkManager.stopAll(context)
                                     AppRegistry.stopPcLink(context)
                                 }
                                 .background(colors.background, CraftShapes.Pill)
@@ -606,8 +861,13 @@ fun HomeScreen(
                         )
                         peers.forEach { peer ->
                             val isConnecting = connectingPeerId == peer.deviceId
-                            val connected = peer.isTrusted && peer.isReady
-                            val accent = if (connected) Color(0xFF16A34A) else colors.primary
+                            val isBleOnly = peer.isDirectHotspot && peer.ip.isBlank()
+                            val connected = peer.isTrusted && peer.isReady && !isBleOnly
+                            val accent = when {
+                                connected -> Color(0xFF16A34A)
+                                isBleOnly -> directBlue
+                                else -> colors.primary
+                            }
 
                             Row(
                                 modifier = Modifier
@@ -616,7 +876,7 @@ fun HomeScreen(
                                     .background(colors.background, CraftShapes.InnerCard)
                                     .border(
                                         1.dp,
-                                        if (connected) accent.copy(alpha = 0.55f) else colors.outline,
+                                        if (connected || isBleOnly) accent.copy(alpha = 0.55f) else colors.outline,
                                         CraftShapes.InnerCard
                                     )
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -646,7 +906,11 @@ fun HomeScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (connected) "${peer.ip} · Connected two-way" else peer.ip,
+                                        text = when {
+                                            isBleOnly -> "Offline Direct · No Wi-Fi needed"
+                                            connected -> "${peer.ip} · Connected two-way"
+                                            else -> peer.ip
+                                        },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp,
                                         color = colors.onSurfaceVariant
@@ -656,13 +920,21 @@ fun HomeScreen(
                                     enabled = !isConnecting,
                                     onClick = { handlePeerTap(peer) },
                                     shape = CraftShapes.Pill,
-                                    colors = ButtonDefaults.buttonColors(containerColor = if (connected) colors.primary else colors.secondary),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = when {
+                                            isBleOnly -> directBlue
+                                            connected -> colors.primary
+                                            else -> colors.secondary
+                                        }
+                                    ),
                                     contentPadding = PaddingValues(horizontal = 13.dp, vertical = 5.dp)
                                 ) {
                                     Text(
                                         text = when {
+                                            isConnecting && isBleOnly -> "JOINING..."
                                             isConnecting -> "ASKING..."
                                             !peer.isReady -> "STANDBY"
+                                            isBleOnly -> "JOIN DIRECT"
                                             connected && pendingFiles.isNotEmpty() -> "SEND (${pendingFiles.size})"
                                             connected -> "SEND FILES"
                                             else -> "CONNECT"
@@ -702,7 +974,6 @@ fun HomeScreen(
                     .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    // Animated Segmented Pill Switcher
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

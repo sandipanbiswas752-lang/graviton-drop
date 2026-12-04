@@ -5,9 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -88,6 +93,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.beamlocal.app.core.AppRegistry
 import com.beamlocal.app.core.AppSection
 import com.beamlocal.app.core.FileCategory
@@ -106,17 +112,26 @@ import com.beamlocal.app.ui.theme.BeamLocalTheme
 import com.beamlocal.app.ui.theme.CraftShapes
 import com.beamlocal.app.ui.theme.confirmHaptic
 import com.beamlocal.app.ui.theme.tactileClickable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
 
     private var requestedSection by mutableStateOf<AppSection?>(null)
+    private var autoStartNetCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppRegistry.init(applicationContext)
         handleIncomingShare(intent)
+
+        if (AppRegistry.trustStore.autoStartPcLink.value) {
+            autoStartPcLinkIfPossible()
+        }
 
         setContent {
             val darkGraphite by AppRegistry.trustStore.useDarkGraphite.collectAsState()
@@ -149,10 +164,121 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (AppRegistry.trustStore.autoStartPcLink.value) {
+            autoStartPcLinkIfPossible()
+        }
+        registerAutoStartWifiWatcher()
+    }
+
+    override fun onStop() {
+        unregisterAutoStartWifiWatcher()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingShare(intent)
+    }
+
+    private fun autoStartPcLinkIfPossible() {
+        if (!AppRegistry.serverState.value.isRunning && AppRegistry.hasLocalLanIp()) {
+            runCatching { AppRegistry.startPcLink(applicationContext) }
+        }
+    }
+
+    private fun registerAutoStartWifiWatcher() {
+        if (autoStartNetCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (AppRegistry.trustStore.autoStartPcLink.value) {
+                    runOnUiThread { autoStartPcLinkIfPossible() }
+                }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(req, cb)
+            autoStartNetCallback = cb
+        }
+    }
+
+    private fun unregisterAutoStartWifiWatcher() {
+        val cb = autoStartNetCallback ?: return
+        autoStartNetCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    private fun queueExternalShareUris(uris: List<Uri>, caption: String? = null) {
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            val maxCacheBytes = 40L * 1024L * 1024L
+            val cacheDir = File(appCtx.cacheDir, "incoming_share").apply { mkdirs() }
+            var queuedCount = 0
+
+            for (uri in uris) {
+                var displayName = "shared_${System.currentTimeMillis()}"
+                var sizeBytes = -1L
+                runCatching {
+                    appCtx.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null
+                    )?.use { c ->
+                        if (c.moveToFirst()) {
+                            val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                            if (nIdx >= 0) displayName = c.getString(nIdx) ?: displayName
+                            if (sIdx >= 0 && !c.isNull(sIdx)) sizeBytes = c.getLong(sIdx)
+                        }
+                    }
+                }
+                val mime = appCtx.contentResolver.getType(uri) ?: "application/octet-stream"
+
+                // Cache files <= 40 MB locally so temporary WhatsApp/app URI read grants never expire before PC download
+                val cachedFile: File? = if (sizeBytes in 1L..maxCacheBytes) {
+                    runCatching {
+                        val safe = displayName.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
+                        val outFile = File(cacheDir, "${System.currentTimeMillis() % 100000}_$safe")
+                        appCtx.contentResolver.openInputStream(uri)?.use { ins ->
+                            FileOutputStream(outFile).use { out -> ins.copyTo(out) }
+                        } ?: return@runCatching null
+                        if (outFile.length() > 0L) outFile else {
+                            outFile.delete()
+                            null
+                        }
+                    }.getOrNull()
+                } else null
+
+                if (cachedFile != null) {
+                    AppRegistry.addLocalFile(cachedFile, mime, label = "Shared")
+                } else {
+                    AppRegistry.addSharedUris(appCtx, listOf(uri))
+                }
+                queuedCount++
+            }
+
+            if (!caption.isNullOrBlank()) {
+                AppRegistry.chatRelay.addMessage("PHONE", caption, senderType = "SELF")
+            }
+
+            withContext(Dispatchers.Main) {
+                autoStartPcLinkIfPossible()
+                Toast.makeText(
+                    appCtx,
+                    "Queued $queuedCount file(s) for PC Link",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     private fun handleIncomingShare(incoming: Intent?) {
@@ -162,11 +288,11 @@ class MainActivity : ComponentActivity() {
                 val uri = IntentCompat.getParcelableExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)
                 val text = incoming.getStringExtra(Intent.EXTRA_TEXT)
                 if (uri != null) {
-                    AppRegistry.addSharedUris(this, listOf(uri))
                     requestedSection = AppSection.PC_LINK
-                    Toast.makeText(this, "File queued in Graviton Drop", Toast.LENGTH_SHORT).show()
+                    queueExternalShareUris(listOf(uri), caption = text)
                 } else if (!text.isNullOrBlank()) {
-                    AppRegistry.chatRelay.addMessage("PHONE", text)
+                    AppRegistry.chatRelay.addMessage("PHONE", text, senderType = "SELF")
+                    autoStartPcLinkIfPossible()
                     requestedSection = AppSection.PC_LINK
                     Toast.makeText(this, "Shared text added to PC Link chat", Toast.LENGTH_SHORT).show()
                 }
@@ -175,10 +301,10 @@ class MainActivity : ComponentActivity() {
 
             Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = IntentCompat.getParcelableArrayListExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)
+                val text = incoming.getStringExtra(Intent.EXTRA_TEXT)
                 if (!uris.isNullOrEmpty()) {
-                    AppRegistry.addSharedUris(this, uris)
                     requestedSection = AppSection.PC_LINK
-                    Toast.makeText(this, "Queued ${uris.size} file(s) in Graviton Drop", Toast.LENGTH_SHORT).show()
+                    queueExternalShareUris(uris, caption = text)
                 }
                 setIntent(Intent())
             }
@@ -283,7 +409,7 @@ private fun GravitonShell(
                         if (serverState.isRunning) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "LIVE · PIN ${serverState.pin}",
+                                text = if (serverState.isWaitingForNetwork) "WAITING WI-FI" else "LIVE · PIN ${serverState.pin}",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.5.sp,
