@@ -1,122 +1,77 @@
 # Graviton Drop
 
-**A ~1.48 MB, 100% offline LAN file-sharing and browser PC-Link utility for Android.**
+**A ~1.59 MB, 100% offline LAN file-sharing, WhatsApp media bridge, and browser PC-Link utility for Android.**
 
-Built with 100% Kotlin, Jetpack Compose (Material 3), and an embedded NanoHTTPD server. Transfer files, screenshots, code snippets, camera snaps, voice notes, and extracted APKs between **Phone ↔ Any Laptop Browser** and **Phone ↔ Phone** over Wi-Fi or Mobile Hotspot using **0 KB of mobile data**—with zero accounts, zero ads, and zero companion PC software.
-
----
-
-## Why Graviton Drop Exists
-
-Moving files across a desk shouldn't rely on external cloud servers or bloated binaries:
-
-* **No Quick Share Handshake Stalls:** Bypasses Bluetooth/Wi-Fi Direct discovery loops, account sync bugs, and OS lock-in (works natively with Linux, macOS, Windows, and ChromeOS via any browser).
-* **Zero Credentials on Shared PCs:** Ideal for college labs, print shops, and shared workstations. Open a temporary browser tab, enter the 4-digit session PIN, pull your file, tap **STOP**, and leave no Gmail, Drive, or WhatsApp Web session behind.
-* **No Compression or RAM Bloat:** Streams original-quality media at full local LAN throughput instead of routing through WhatsApp Web.
-* **Anti-Bloat Footprint:** Replaces 50–100 MB ad-heavy sharing apps with a **~1.48 MB signed release APK**.
+Built with **100% Kotlin**, **Jetpack Compose (Material 3)**, and an embedded **NanoHTTPD** local web server—with zero cloud servers, zero accounts, zero ads, and zero companion PC software. Transfer files, folders, screenshots, code snippets, camera snaps, voice notes, and extracted APKs between **Phone ↔ Any Desktop Browser** and **Phone ↔ Phone** over Wi-Fi, Mobile Hotspot, or Offline Direct using **0 KB of mobile data**.
 
 ---
 
-## Architecture & Network Topology
+## Key Features (v1.5.1)
 
-```text
-+-------------------------------------------------------------------+
-|                     ANDROID DEVICE (Graviton Drop)                |
-|                                                                   |
-|  [Jetpack Compose UI]  <-->  [dataSync Foreground Service]        |
-|           |                  (Low-Latency Wi-Fi Lock + QS Tile)   |
-|           |                                                       |
-|  +--------+---------------------+------------------------------+  |
-|  |                              |                              |  |
-|  v                              v                              v  |
-| [Embedded HTTP Server]   [LAN Peer Discovery]         [Local Storage]
-|  NanoHTTPD (TCP :8080)    UDP Multicast + Broadcast    4 MB LruCache
-|  - Ephemeral 4-digit PIN  (UDP :53317 + Unicast Reply) Native ImageDecoder
-|  - HTTP Byte-Range DL     - Persistent Trust Token     Downloads/GravitonDrop
-+----------+----------------------+---------------------------------+
-           |                      |
-           | Local Wi-Fi / Hotspot| Local Wi-Fi / Hotspot
-           v                      v
-+------------------------+  +------------------------------+
-|   ANY LAPTOP BROWSER   |  |     NEARBY ANDROID PHONE     |
-| Chrome/Edge/FF/Safari  |  |  Auto Two-Way Server Enable  |
-| - Split-pane workspace |  |  - Samsung + Xiaomi/MIUI fix |
-| - Ctrl+V image paste   |  |  - Manual IP router fallback |
-| - Monospace code copy  |  |  - Persistent progress HUD   |
-+------------------------+  +------------------------------+
-```
+### Browser PC Link & Visual Media Workspace
+- **Unique Permanent Local URL (`http://graviton-xxxx.local:8080`):** Built-in RFC 6762 mDNS responder assigns each phone a short, permanent `.local` address that stays valid across Wi-Fi/Hotspot IP changes without colliding when multiple phones share the same network (with tappable Direct IP fallback).
+- **Trusted PC Mode & Silent Auto-Reconnect:** New browsers start **Untrusted** (4-digit PIN required). Toggle **Trusted · Auto** on either the PC Link page or your phone to persist a cryptographic token + cookie backup so browser restarts, server restarts, and Wi-Fi drops reconnect silently with **zero PIN**.
+- **Auto-Start & Live Wi-Fi Recovery:** Starts PC Link automatically on app open and monitors `ConnectivityManager.NetworkCallback` to resume seamlessly when Wi-Fi returns—no manual Stop/Start needed.
+- **Accurate Live Presence:** Instant tab-close beacon (`/api/disconnect`) plus a 12-second watchdog updates the phone's `Connected` status immediately when the browser disconnects.
+- **Visual Grid View + Tiling & Line View:** Defaults to **Grid View** (**2 / 3 / 4 / 5 columns**) with a 1-click **Line View** switch and cached on-device thumbnails (`/api/thumb` for images, video frames, and PDF Page 1).
+- **Desktop-Native Controls:** Upper-left **Copy** and upper-right **Download** corner icons on every tile. Single left-click selects multiple files one by one; double-click opens the fullscreen viewer.
+- **Bulk Action Bar:** Multi-select files to open the **Eye** viewer (step through selected files), **Download** (single file or zero-temp streamed `.zip`), **Share**, or **Red Delete** with a confirmation popup.
+- **YouTube-Style Media Lightbox:** Supports keyboard shortcuts **J** (-10s), **K / Space** (Play/Pause), **L** (+10s), **← / →** (Previous/Next file), **M** (Mute), **F** (Fullscreen), and **Esc** (Close).
+- **Multi-Thread Chat & Universal Paste:** Dedicated per-device chat threads, `Ctrl+V` file & screenshot paste from any PC drive, folder drag-and-drop, syntax-friendly code blocks, message pinning, auto-delete retention, and `.TXT` / `.HTML` / `.PDF` export.
 
----
+### WhatsApp Media Bridge, Private Statuses & Live Screen Share
+- **Offline WhatsApp Media Bridge:** Permanent header WhatsApp toggle (grey OFF / green ON, persists across sessions) lets your laptop browse, preview, and download recent WhatsApp & WhatsApp Business **Docs, Photos, Videos, Audio, and Voice Notes** directly over LAN.
+- **WhatsApp Statuses (No Seen Receipt):** Dedicated **Statuses** viewer on both Phone and PC reads WhatsApp's local `.Statuses` cache so you can view cached status photos/videos, save permanently to `Downloads/GravitonDrop/Statuses`, or beam them to your PC without triggering seen receipts.
+- **Live Screen / App Share:** Native Android `MediaProjection` MJPEG stream (`Live Screen` tab) to mirror a single app or your full phone screen to your laptop over LAN, with automatic teardown on PC disconnect or Wi-Fi loss plus a quick PC-to-Phone clipboard / WhatsApp text pusher.
 
-## Core Capabilities (v1.0.0)
-
-### 1. PC Link & Live Chat Workspace (Phone ↔ Any Browser)
-* **Zero-Install Web UI:** Served directly from the phone over local HTTP (`:8080`) with a draggable split-pane layout (`FILES WIDE` / `SPLIT` / `CHAT WIDE`).
-* **Frictionless Media Flow:** Drag-and-drop multi-file uploads, instant `Ctrl+V` laptop screenshot pasting straight into phone chat, HTTP byte-range downloads, and automatic routing to `Downloads/GravitonDrop`.
-* **Phone Quick Capture:** Direct composer triggers for Files, Gallery Images, Camera snap-and-send, AAC voice notes with live animated waveforms and inline PC/mobile playback, and clipboard image paste.
-* **Developer-First Chat:** Auto-detects multi-line code (`HTML`, `CSS`, `Java`, `C++`, `Kotlin`, `JS`) into scrollable monospace blocks with 1-tap copy, multiple named threads, live search, configurable auto-delete retention (`3 Days` to `6 Months` or `Never`), and 1-tap `.TXT`, `.HTML`, and `.PDF` chat exports.
-
-### 2. Two-Way Offline Phone ↔ Phone Share
-* **Cross-OEM Discovery:** Combines UDP multicast + broadcast (`:53317`) with direct unicast replies so Samsung and Xiaomi/MIUI devices discover each other reliably, backed by a **Manual IP fallback** for AP-isolated campus/office routers.
-* **Zero-Friction Reconnects:** First-time 4-digit PIN pairing stores a persistent local trust token; initiating a transfer automatically activates two-way receiving on both devices.
-* **Persistent Transfer HUD:** Floating circular progress indicator (`SENDING` / `RECEIVING` with live `%`, file count, and `MB/s` throughput) stays pinned across screen switches.
-
-### 3. Smart Files, APK Extractor & Resilience
-* **Categorized Media Browser:** Instant tabs for Docs, Photos, Videos, Audio, and installed Apps (direct `.apk` extraction) with 3-column grid/list toggle, sorting, search, and native `ImageDecoder` previews.
-* **Zero-SDK Backup & Recovery:** Local auto-backups (`OFF` / `DAILY` / `ON CHANGE`) saved to `Downloads/GravitonDrop` plus explicit Android backup rules (`filesDir/chats`) for quiet recovery on reinstall, alongside system-intent Drive export (`SAVE TO DRIVE` / `FROM DRIVE / FILE`) without bundling 4 MB Google Sign-In SDKs.
-* **System Polish:** Proper `dataSync` foreground service with low-latency Wi-Fi lock, Android 13+ Quick Settings Tile (`ADD TILE`), and dual studio themes (**Warm Paper Daylight** & **Matte Graphite**).
-
----
-
-## Engineering Constraints & Specs
-
-| Metric / Component | Specification |
-| :--- | :--- |
-| **Signed Release APK** | **~1.48 MB** (R8 minification, resource shrinking, English-only resource stripping) |
-| **Android SDK Support** | `minSdk 26` (Android 8.0) → `targetSdk 36` |
-| **Language & UI** | 100% Kotlin + Jetpack Compose (Material 3) |
-| **Core Dependency Groups** | **4 total:** `core-ktx`, `lifecycle`, `activity-compose` / Compose BOM, `NanoHTTPD` |
-| **Iconography** | Custom vector icons drawn directly in code (`CraftIcons`) |
-| **Thumbnail Memory Cap** | **4 MB `LruCache`** tuned for smooth scrolling on 4 GB RAM devices |
-| **External Telemetry / Ads** | **None** (0 analytics SDKs, 0 ad SDKs, 0 external network calls) |
-
----
-
-## Security Model
-
-* **LAN-Only Binding:** The HTTP server binds strictly to the local network interface and runs only while explicitly started by the user.
-* **Session PIN Gate:** Every PC Link session generates a fresh 4-digit PIN required before browser access is granted.
-* **Explicit Peer Trust:** Phone-to-phone transfers require one-time PIN pairing before issuing a revocable trust token (manageable under *Settings → Trusted Phones*).
-* **Clean Teardown:** Stopping PC Link immediately terminates the `NanoHTTPD` socket and drops the foreground Wi-Fi lock.
+### Phone-to-Phone Sharing, Smart Files & Backups
+- **Zero-PIN Phone-to-Phone Radar:** Automatic UDP multicast/broadcast discovery (port `53317`) with 1-tap **Accept / Decline** pairing and two-way trust.
+- **Offline Direct (No Router Needed):** Discover nearby phones over BLE and connect via Android Local-Only Hotspot for high-speed offline transfers anywhere.
+- **Smart File Categorizer & Inline Previews:** Browse Docs, Photos, Videos, Audio, and installed APKs with native zero-SDK Audio, multi-page PDF (`PdfRenderer`), and Text/Code previews.
+- **Chat Backups & Customization:** Local auto-backups (`Downloads/GravitonDrop`) and Drive JSON export/restore with silent fresh-install recovery, Quick Settings tile, Warm Paper Light & Matte Graphite Dark themes, 4 chat wallpapers, and offline APK sharing from Settings.
 
 ---
 
 ## Screenshots
 
-| PC Link Browser Workspace | Home Dashboard | Phone-to-Phone LAN Share |
-| :---: | :---: | :---: |
-| <img src="screenshots/pc_link_workspace.png" width="420" alt="PC Link Workspace" /> | <img src="screenshots/home_dashboard.jpg" width="190" alt="Home Dashboard" /> | <img src="screenshots/phone_share.jpg" width="190" alt="Phone Share" /> |
+<p align="center">
+  <img src="screenshots/home_dashboard.jpg" width="220" alt="home_dashboard" />
+  <img src="screenshots/pc_link_workspace.png" width="220" alt="pc_link_workspace" />
+  <img src="screenshots/phone_share.jpg" width="220" alt="phone_share" />
+</p>
+
+## Download & Verification
+
+Grab the latest signed APK from the [Releases page](https://github.com/sandipanbiswas752-lang/graviton-drop/releases/latest):
+
+| Field | Value |
+| :--- | :--- |
+| **Latest Version** | `v1.5.1` |
+| **APK File** | `GravitonDrop-v1.5.1.apk` (~1.59 MB) |
+| **SHA-256** | `5BAC81C7CA77024AFB4A85E701836AFF7F2C9F007DECF6A8D33E5BC4EB7FBF6E` |
+| **Minimum Android** | Android 8.0 (API 26) · Target API 36 |
+
 ---
 
-## Installation & Building from Source
+## Tech Stack & Architecture
 
-### Download Pre-Built APK
-Grab the signed `GravitonDrop-v1.0.apk` (~1.48 MB) from the [Releases](https://github.com/sandipanbiswas752-lang/graviton-drop/releases) tab.
+- **Language & UI:** 100% Kotlin, Jetpack Compose (Material 3)
+- **Local Web & Transfer Server:** Embedded `NanoHTTPD 2.3.1` (port `8080`, streaming uploads, range requests, zero-temp `ZipOutputStream`, cached `/api/thumb`, MJPEG screen stream)
+- **Discovery & Addressing:** Custom RFC 6762 mDNS responder (`graviton-xxxx.local`), UDP multicast/broadcast (`53317`), BLE + Local-Only Hotspot
+- **Zero Bloat:** No Firebase, no analytics, no ad SDKs, R8 minification + resource shrinking enabled
 
-### Build Locally
+---
+
+## Building from Source
+
 ```bash
-git clone (https://github.com/sandipanbiswas752-lang/graviton-drop.git)
+git clone https://github.com/sandipanbiswas752-lang/graviton-drop.git
 cd graviton-drop
-
-# Debug build
-./gradlew assembleDebug
-
-# Minified release build (requires local signing config; never commit *.jks files)
-./gradlew assembleRelease
+gradle :app:assembleRelease
 ```
 
 ---
 
-## License
+## Support
 
-Released under the [MIT License](LICENSE). Built by **Sandipan Biswas** under **Graviton Labs**.
+Built by **Graviton Labs** · Questions, feedback, or bug reports: `gravitonusarch@gmail.com`
